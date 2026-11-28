@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "id": "aaaaaaaaaa",
+  "title": "Na święta",
+  "recipeIds": [
+    "r111569",
+    "r900002",
+    "r999999"
+  ],
+  "createdAt": "2026-11-20T20:00:00Z",
+  "updatedAt": "2026-11-20T20:00:00Z"
+}

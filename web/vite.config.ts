@@ -1,3 +1,4 @@
+import { join, relative, sep } from 'node:path'
 import { createHash } from 'node:crypto'
 import { readdir, readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
@@ -14,14 +15,13 @@ function fixtures(): Plugin {
     configureServer(server) {
       server.middlewares.use('/przepisy/__fixtures', async (req, res, next) => {
         try {
-          const files = await Promise.all(['recipes', 'images', 'user'].map(async (dir) => {
-            const directory = new URL(dir + '/', root)
-            return Promise.all((await readdir(directory)).map(async (name) => {
-              const path = dir + '/' + name
-              const bytes = await readFile(fileURLToPath(new URL(path, root)))
-              return { path, bytes, sha: createHash('sha1').update(bytes).digest('hex') }
-            }))
-          })).then((groups) => groups.flat())
+          const paths = await readdir(root, { recursive: true, withFileTypes: true })
+          const files = await Promise.all(paths.filter((entry) => entry.isFile()).map(async (entry) => {
+            const file = join(entry.parentPath, entry.name)
+            const path = relative(fileURLToPath(root), file).split(sep).join('/')
+            const bytes = await readFile(file)
+            return { path, bytes, sha: createHash('sha1').update(bytes).digest('hex') }
+          }))
           res.setHeader('Cache-Control', 'no-store')
           if (req.url === '/snapshot') {
             res.setHeader('Content-Type', 'application/json')

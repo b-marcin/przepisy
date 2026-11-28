@@ -4,10 +4,10 @@ import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Users, X } from 'lucide-react'
-import { memo, useMemo, useState, useSyncExternalStore } from 'react'
+import { memo, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel, recipeCount, recipeSearch, reviewCount } from './food'
-import { LibraryStore, type SyncStatus } from './library-store'
+import { LibraryStore, userFor, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
 import { cn, CookidooRating, Header, RecipePhoto, StandIn } from './ui'
 
@@ -33,11 +33,11 @@ const buckets = [
   { value: 'long', label: 'Dłużej', description: 'Powyżej 60 min', match: (time: number) => time > 60 },
 ]
 
-const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image }: {
-  recipe: Recipe; favorite?: boolean; rating?: UserData['rating']; image?: Blob
+export const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image, actions, onOpen }: {
+  recipe: Recipe; favorite?: boolean; rating?: UserData['rating']; image?: Blob; actions?: ReactNode; onOpen?: () => void
 }) {
-  return <li className="min-w-0">
-    <a className="recipe-card" href={recipeHref(recipe.id)} lang={recipe.lang}>
+  return <li className={cn("min-w-0", actions && "recipe-with-action")}>
+    <a className="recipe-card" href={recipeHref(recipe.id)} lang={recipe.lang} onClick={onOpen}>
       <RecipePhoto recipe={recipe} blob={image} />
       {favorite && <span className="favorite-marker" aria-label="Ulubiony" lang="pl"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
       <div className="card-content">
@@ -52,6 +52,7 @@ const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image }:
         </div>
       </div>
     </a>
+    {actions}
   </li>
 })
 
@@ -65,8 +66,6 @@ export function Library({ store }: { store: LibraryStore }) {
   const [tags, setTags] = useState<string[]>([])
   const [sort, setSort] = useState('recent')
   const recipes = state.catalogue?.recipes ?? noRecipes
-  const users = state.catalogue?.users
-  const { outbox } = state
   const rankedTags = useMemo(() => {
     const counts = new Map<string, number>()
     for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
@@ -75,13 +74,13 @@ export function Library({ store }: { store: LibraryStore }) {
   const bucket = buckets.find(({ value }) => time.includes(value))
   const visible = useMemo(() => {
     const matches = recipeSearch(query)
-    const user = (recipe: Recipe) => outbox.get(recipe.id) ?? users?.[recipe.id]
+    const user = (recipe: Recipe) => userFor(state, recipe.id)
     return recipes.filter((recipe) => matches(recipe) &&
       (!favorite || user(recipe)?.favorite) &&
       (!bucket || recipe.times.totalMin !== null && bucket.match(recipe.times.totalMin)) &&
       tags.every((tag) => recipe.tags.includes(tag)))
       .sort((a, b) => sorters[sort].compare(a, b, user))
-  }, [recipes, query, favorite, bucket, tags, sort, outbox, users])
+  }, [recipes, query, favorite, bucket, tags, sort, state])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -95,7 +94,7 @@ export function Library({ store }: { store: LibraryStore }) {
     pressed ? [...new Set([...current, tag])] : current.filter((selected) => selected !== tag))
 
   return <>
-    <Header library />
+    <Header library store={store} />
     <main className="shell library-page">
       <div className="library-heading">
         <h1>Biblioteka</h1>
@@ -169,7 +168,7 @@ export function Library({ store }: { store: LibraryStore }) {
         {state.catalogue && (recipes.length === 0 ? <EmptyLibrary /> : visible.length === 0
           ? <StandIn icon={<SearchX size={25} />} title="Brak wyników"><p className="muted">Spróbuj innego hasła lub zmień filtry.</p><button className="button secondary" onClick={clear}>Wyczyść filtry</button></StandIn>
           : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => {
-            const user = outbox.get(recipe.id) ?? users?.[recipe.id]
+            const user = userFor(state, recipe.id)
             return <RecipeCard key={recipe.id} recipe={recipe} favorite={user?.favorite} rating={user?.rating}
               image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />
           })}</ul>)}

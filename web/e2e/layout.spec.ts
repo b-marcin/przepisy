@@ -1,9 +1,11 @@
+import { adminDevice, profileSnapshot } from './profiles-support'
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 test('układ biblioteki w trzech szerokościach przeglądu wizualnego', async ({ page }) => {
+  await adminDevice(page)
   for (const [width, height, columns] of [[375, 844, 2], [1440, 900, 5], [3440, 1440, 5]]) {
     await page.setViewportSize({ width, height })
     await page.goto('./#/')
@@ -29,6 +31,7 @@ test('układ biblioteki w trzech szerokościach przeglądu wizualnego', async ({
 })
 
 test('wyszukiwanie i sortowanie przy 300 przepisach', async ({ page }) => {
+  await adminDevice(page)
   const fixture = JSON.parse(readFileSync(new URL('../../fixtures/data/recipes/r900001.json', import.meta.url), 'utf8'))
   const imagePath = 'images/bulk.png'
   const recipes = Array.from({ length: 300 }, (_, index) => ({
@@ -43,8 +46,8 @@ test('wyszukiwanie i sortowanie przy 300 przepisach', async ({ page }) => {
   const snapshot = Object.fromEntries(recipes.map(({ id }, index) => ['recipes/' + id + '.json', 'bulk-recipe-' + index]))
   const image = fileURLToPath(new URL('./ingredient.png', import.meta.url))
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { ...snapshot, [imagePath]: 'bulk-image' } }))
-  await page.route('**/__fixtures/blob/*', (route) => {
+  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { ...snapshot, ...profileSnapshot, [imagePath]: 'bulk-image' } }))
+  await page.route(/\/__fixtures\/blob\/bulk-/, (route) => {
     const sha = route.request().url().split('/').at(-1) ?? ''
     return sha === 'bulk-image' ? route.fulfill({ path: image }) : route.fulfill({ json: recipes[Number(sha.slice('bulk-recipe-'.length))] })
   })
@@ -74,4 +77,3 @@ test('wyszukiwanie i sortowanie przy 300 przepisach', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390)
   console.log(`300 przepisów: wyszukiwanie ${Math.round(searchMs)} ms, sortowanie ${Math.round(sortMs)} ms`)
 })
-

@@ -1,10 +1,11 @@
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
+import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
-import type { LibraryStore } from './library-store'
+import type { ProfileId } from '../../shared/recipe'
+import { deviceProfile, type LibraryStore } from './library-store'
 import { GitHubSource } from './source'
-import { Confirmation, Header } from './ui'
+import { Avatar, Confirmation, Header } from './ui'
 
 export type Theme = 'system' | 'light' | 'dark'
 export interface Connection { token: string; repo: string }
@@ -16,9 +17,9 @@ const themes = [
   { value: 'dark', label: 'Ciemny', Icon: Moon },
 ]
 
-export function Settings({ connection, store, theme, onTheme, onConnect }: {
+export function Settings({ connection, store, theme, onTheme, onConnect, onProfile }: {
   connection: Connection | null; store: LibraryStore | null; theme: Theme
-  onTheme: (theme: Theme) => void; onConnect: (connection: Connection | null) => void
+  onTheme: (theme: Theme) => void; onConnect: (connection: Connection | null) => void; onProfile: (id: ProfileId) => void
 }) {
   const [token, setToken] = useState(connection?.token ?? '')
   const [repo, setRepo] = useState(connection?.repo ?? defaultRepo)
@@ -44,9 +45,10 @@ export function Settings({ connection, store, theme, onTheme, onConnect }: {
   }
 
   return <>
-    <Header />
+    {store ? <SettingsHeader store={store} /> : <Header tab="settings" />}
     <main className="shell settings-page">
       <div className="settings-heading"><h1>{store ? 'Ustawienia' : 'Połącz bibliotekę'}</h1></div>
+      {store && <ProfilePicker store={store} onProfile={onProfile} />}
       <section className="settings-panel">
         <h2>Połączenie z GitHubem</h2>
         <ol className="setup-steps">
@@ -80,6 +82,36 @@ export function Settings({ connection, store, theme, onTheme, onConnect }: {
       }} />}
     </main>
   </>
+}
+
+function SettingsHeader({ store }: { store: LibraryStore }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  return <Header tab="settings" store={deviceProfile(state) ? store : undefined} />
+}
+
+function ProfilePicker({ store, onProfile }: { store: LibraryStore; onProfile: (id: ProfileId) => void }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const own = deviceProfile(state)
+  const profiles = state.catalogue?.profiles
+  if (!state.catalogue && state.status.kind === 'authError') return null
+  return <section className="settings-panel">
+    <h2>Kto używa tego urządzenia?</h2>
+    {profiles ? <ul className="profile-options">{profiles.map((profile) => <li key={profile.id}>
+      <button type="button" className="profile-option" aria-pressed={own?.id === profile.id} onClick={() => onProfile(profile.id)}>
+        <Avatar name={profile.name} />
+        <span className="profile-option-copy"><strong>{profile.name}</strong><small className="muted">{profile.role === 'admin' ? 'Administrator' : 'Użytkownik'}</small></span>
+        {own?.id === profile.id && <Check size={19} aria-hidden="true" />}
+      </button>
+    </li>)}</ul> : profiles === null ? <div role="alert">
+      <p>Dodaj prawidłowy plik <code>profiles.json</code> w głównym katalogu prywatnego repozytorium.</p>
+      <pre className="profile-example">{JSON.stringify({ schema: 1, profiles: [
+        { id: 'admin', name: 'Ala', role: 'admin' },
+        { id: 'member', name: 'Olek', role: 'member' },
+      ] }, null, 2)}</pre>
+      <button className="button secondary" onClick={() => void store.sync()}>Sprawdź ponownie</button>
+    </div> : <p className="muted" role="status">{state.status.kind === 'offline' ? 'Połącz się z internetem, aby pobrać profile.'
+      : state.status.kind === 'error' ? state.status.message : 'Pobieranie profili…'}</p>}
+  </section>
 }
 
 function DeviceSettings({ store, connected, disconnect }: { store: LibraryStore; connected: boolean; disconnect: () => void }) {

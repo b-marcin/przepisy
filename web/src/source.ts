@@ -1,13 +1,14 @@
-import type { UserData } from '../../shared/recipe'
+import type { RecipeList, UserData } from '../../shared/recipe'
 
 export type Snapshot = Record<string, string>
+export type Write = { kind: 'user'; data: UserData } | { kind: 'list'; data: RecipeList } | { kind: 'delete' }
 
 export interface LibrarySource {
   snapshot(): Promise<Snapshot>
   readBlob(sha: string): Promise<Uint8Array<ArrayBuffer>>
-  writeUserData(data: UserData, prevSha?: string): Promise<string>
+  write(path: string, data: UserData | RecipeList, prevSha?: string): Promise<string>
+  delete(path: string, prevSha?: string): Promise<void>
 }
-
 export class HttpError extends Error {
   constructor(readonly status: number) {
     super(status === 401 ? 'GitHub odrzucił token.' :
@@ -45,7 +46,7 @@ export class GitHubSource implements LibrarySource {
       await (await this.request('/git/trees/HEAD?recursive=1')).json()
     if (result.truncated) throw new Error('Lista plików z GitHuba jest niepełna.')
     return Object.fromEntries(result.tree.filter(
-      ({ type, path }) => type === 'blob' && /^(recipes|images|user)\//.test(path),
+      ({ type, path }) => type === 'blob' && (/^(recipes|images|profiles)\//.test(path) || path === 'profiles.json'),
     ).map(({ path, sha }) => [path, sha]))
   }
 
@@ -54,17 +55,24 @@ export class GitHubSource implements LibrarySource {
     return Uint8Array.from(atob(blob.content), (character) => character.charCodeAt(0))
   }
 
-  async writeUserData(data: UserData, prevSha?: string) {
-    const path = '/contents/user/' + encodeURIComponent(data.id) + '.json'
+  private async currentSha(path: string) {
+    try {
+      const result: { sha: string } = await (await this.request(path)).json()
+      return result.sha
+    } catch (error) {
+      if (error instanceof HttpError && error.status === 404) return undefined
+      throw error
+    }
+  }
+
+  async write(path: string, data: UserData | RecipeList, prevSha?: string) {
+    const url = '/contents/' + path
+    const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + '\n')
+    const content = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
     const save = async (sha?: string) => {
-      const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + '\n')
-      const body = JSON.stringify({
-        message: 'Zapisz dane przepisu: ' + data.id,
-        content: btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')),
-        sha,
-      })
-      const result: { content: { sha: string } } = await (await this.request(path, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body,
+      const result: { content: { sha: string } } = await (await this.request(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Zapisz ' + path, content, sha }),
       })).json()
       return result.content.sha
     }
@@ -72,11 +80,24 @@ export class GitHubSource implements LibrarySource {
       return await save(prevSha)
     } catch (error) {
       if (!(error instanceof HttpError) || ![409, 422].includes(error.status)) throw error
-      const latest = await this.request(path).then((response) => response.json() as Promise<{ sha: string }>).catch((readError: unknown) => {
-        if (readError instanceof HttpError && readError.status === 404) return undefined
-        throw readError
+      return save(await this.currentSha(url))
+    }
+  }
+
+  async delete(path: string, prevSha?: string) {
+    const url = '/contents/' + path
+    const remove = async (sha?: string) => {
+      if (!sha) return
+      await this.request(url, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: 'Usuń ' + path, sha }),
       })
-      return save(latest?.sha)
+    }
+    try {
+      await remove(prevSha ?? await this.currentSha(url))
+    } catch (error) {
+      if (!(error instanceof HttpError) || ![404, 409, 422].includes(error.status)) throw error
+      await remove(await this.currentSha(url))
     }
   }
 }

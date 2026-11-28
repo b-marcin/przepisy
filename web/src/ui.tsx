@@ -1,24 +1,83 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog'
+import { Menu } from '@base-ui/react/menu'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { ArrowLeft, BookOpen, Settings2, Star } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
-import type { Recipe } from '../../shared/recipe'
+import { ArrowLeft, BookOpen, Check, ChevronDown, Eye, Settings2, Star } from 'lucide-react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import type { Profile, Recipe } from '../../shared/recipe'
 import { ratingLabel, reviewCount, reviewLabel } from './food'
-import { libraryHref, settingsHref } from './router'
+import { deviceProfile, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { libraryHref, listsHref, settingsHref } from './router'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
-export function Header({ library = false }: { library?: boolean }) {
-  return <header className="masthead">
-    <nav className="shell masthead-inner" aria-label="Nawigacja główna">
-      {library ? <a className="brand" href={libraryHref}><BookOpen size={21} aria-hidden="true" /> Przepisy</a>
-        : <a className="button quiet back" href={libraryHref}><ArrowLeft size={19} aria-hidden="true" /> Biblioteka</a>}
-      <a className="button icon-button quiet" href={settingsHref} aria-label="Ustawienia"><Settings2 size={21} /></a>
-    </nav>
-  </header>
+export function Avatar({ name }: { name: string }) {
+  return <span className="profile-avatar" aria-hidden="true">{Array.from(name)[0]?.toLocaleUpperCase('pl')}</span>
+}
+
+export function PreviewBanner({ store, onReturn, owner }: { store: LibraryStore; onReturn?: () => void; owner?: Profile }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const profile = owner ?? viewingProfile(state)
+  if (!profile || profile.id === state.deviceId) return null
+  return <aside className="preview-banner" aria-label="Podgląd profilu">
+    <div className="shell preview-inner">
+      <Eye size={18} aria-hidden="true" />
+      <p>Oglądasz profil: <strong>{profile.name}</strong> · tylko podgląd</p>
+      <button className="button quiet" onClick={() => { onReturn?.(); store.view(null) }}>Wróć do siebie</button>
+    </div>
+  </aside>
+}
+
+function ProfileHeader({ store, onSwitch }: { store: LibraryStore; onSwitch: () => void }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const own = deviceProfile(state)
+  const active = viewingProfile(state)
+  if (!own || !active) return null
+  const identity = <><Avatar name={active.name} /><span className="profile-name">{active.name}</span></>
+  if (own.role !== 'admin') return <span className="profile-chip">{identity}</span>
+  return <Menu.Root>
+    <Menu.Trigger className="profile-chip" aria-label={'Profil: ' + active.name}>{identity}<ChevronDown size={15} aria-hidden="true" /></Menu.Trigger>
+    <Menu.Portal><Menu.Positioner sideOffset={8} align="end" className="profile-menu-position">
+      <Menu.Popup className="popover profile-menu">
+        <Menu.Item className="menu-item" onClick={() => { if (active.id !== own.id) onSwitch(); store.view(null) }}>
+          <Avatar name={own.name} /><span className="profile-menu-name">{own.name}<small className="muted">Twój profil</small></span>
+          {active.id === own.id && <Check size={17} aria-hidden="true" />}
+        </Menu.Item>
+        {visibleProfiles(state).filter(({ id }) => id !== own.id).map((profile) =>
+          <Menu.Item className="menu-item" key={profile.id} onClick={() => { if (active.id !== profile.id) onSwitch(); store.view(profile.id) }}>
+            <Avatar name={profile.name} /><span className="profile-menu-name">Podgląd: {profile.name}</span>
+            {active.id === profile.id && <Check size={17} aria-hidden="true" />}
+          </Menu.Item>)}
+      </Menu.Popup>
+    </Menu.Positioner></Menu.Portal>
+  </Menu.Root>
+}
+
+export function Header({ library = false, tab, store, listDetail = false, owner }: {
+  library?: boolean; tab?: 'lists' | 'settings'; store?: LibraryStore; listDetail?: boolean; owner?: Profile
+}) {
+  function onSwitch() {
+    if (listDetail) location.hash = listsHref
+  }
+  return <>
+    <header className="masthead">
+      <nav className={cn('shell masthead-inner', store && 'with-sections')} aria-label="Nawigacja główna">
+        {library || tab === 'lists' ? <a className="brand" href={libraryHref} aria-label="Biblioteka"><BookOpen size={21} aria-hidden="true" /> Przepisy</a>
+          : <a className="button quiet back" href={libraryHref}><ArrowLeft size={19} aria-hidden="true" /> Biblioteka</a>}
+        {store && <div className="section-nav">
+          <a href={libraryHref} aria-current={tab === undefined ? 'page' : undefined}>Przepisy</a>
+          <a href={listsHref} aria-current={tab ? 'page' : undefined}>Listy</a>
+        </div>}
+        <div className="masthead-actions">
+          {store && <ProfileHeader store={store} onSwitch={onSwitch} />}
+          <a className="button icon-button quiet" href={settingsHref} aria-label="Ustawienia"><Settings2 size={21} /></a>
+        </div>
+      </nav>
+    </header>
+    {store && <PreviewBanner store={store} onReturn={onSwitch} owner={owner} />}
+  </>
 }
 
 export function StandIn({ title, icon, children }: { title: string; icon: ReactNode; children?: ReactNode }) {

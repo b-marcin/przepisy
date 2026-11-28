@@ -1,13 +1,13 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { ArrowLeft, ArrowRight, Bell, Check, ClipboardList, Timer, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useSyncExternalStore, useState, type PointerEvent } from 'react'
 import type { Recipe, TmSetting } from '../../shared/recipe'
 import { durationLabel, today } from './food'
-import { LibraryStore, userFor } from './library-store'
+import { canEdit, LibraryStore, userFor } from './library-store'
 import { Ingredients, readLocal, StepContent, TmSettingValues, useChecklist } from './recipe-parts'
 import { cookHref, recipeHref } from './router'
-import { Confirmation, StandIn } from './ui'
+import { Confirmation, PreviewBanner, StandIn } from './ui'
 
 interface KitchenTimer { id: string; end: number; label: string; alerted?: boolean }
 
@@ -133,6 +133,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   const steps = recipe.stepGroups.flatMap(({ title, steps }) => steps.map((step) => ({ title, step })))
   const position = Math.min(index, steps.length || 1)
   const step = steps[position - 1]
+  const editable = canEdit(useSyncExternalStore(store.subscribe, store.getState))
   const settings = step?.step.segments.flatMap((segment) => segment.kind === 'tm' ? [segment.setting] : []) ?? []
   const checklist = useChecklist(recipe.id)
   const clock = useTimers(recipe.id)
@@ -198,6 +199,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
         </Dialog.Portal>
       </Dialog.Root>
     </div></header>
+    <PreviewBanner store={store} />
     <div ref={content} className="cook-scroll" onPointerDown={onPointerDown} onPointerUp={onPointerUp} onPointerCancel={() => { touch.current = null }}>
       <div className="cook-width cook-body">
         {step ? <>
@@ -229,7 +231,8 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
       <div className="cook-controls">
         <button className="button secondary" disabled={position === 1} onClick={() => navigate(-1)}><ArrowLeft size={21} aria-hidden="true" /> Wstecz</button>
         {position === steps.length
-          ? <Confirmation trigger={<><Check size={21} aria-hidden="true" /> Gotowe!</>} title="Ugotowane dzisiaj?" description="Dodamy dzisiejszą datę do historii i wyczyścimy listę składników." action="Ugotowane" onConfirm={finish} />
+          ? editable ? <Confirmation trigger={<><Check size={21} aria-hidden="true" /> Gotowe!</>} title="Ugotowane dzisiaj?" description="Dodamy dzisiejszą datę do historii i wyczyścimy listę składników." action="Ugotowane" onConfirm={finish} />
+            : <a className="button primary" href={recipeHref(recipe.id)}><Check size={21} aria-hidden="true" /> Gotowe!</a>
           : <button className="button primary" onClick={() => navigate(1)}>Dalej <ArrowRight size={21} aria-hidden="true" /></button>}
       </div>
     </div></footer>}
