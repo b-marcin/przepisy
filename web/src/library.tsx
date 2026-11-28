@@ -9,9 +9,10 @@ import type { Recipe, UserData } from '../../shared/recipe'
 import { difficultyLevel, minutesLabel, recipeCount, recipeSearch, reviewCount, type DifficultyLevel } from './food'
 import { LibraryStore, userFor, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
+import { rateLimitLabel } from './source'
 import { cn, CookidooRating, Header, RecipePhoto, StandIn } from './ui'
 
-const syncLabel: Record<SyncStatus['kind'], string> = {
+const syncLabel: Record<Exclude<SyncStatus['kind'], 'rateLimited'>, string> = {
   idle: 'Synchronizuj', syncing: 'Synchronizacja…', synced: 'Zsynchronizowano',
   offline: 'Offline', authError: 'Brak dostępu', error: 'Błąd synchronizacji',
 }
@@ -39,12 +40,12 @@ const difficulties = [
   { level: 'advanced', label: 'Zaawansowane' },
 ] satisfies { level: DifficultyLevel; label: string }[]
 
-export const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image, actions, onOpen }: {
-  recipe: Recipe; favorite?: boolean; rating?: UserData['rating']; image?: Blob; actions?: ReactNode; onOpen?: () => void
+export const RecipeCard = memo(function RecipeCard({ recipe, store, favorite, rating, image, actions, onOpen }: {
+  recipe: Recipe; store: LibraryStore; favorite?: boolean; rating?: UserData['rating']; image?: Blob; actions?: ReactNode; onOpen?: () => void
 }) {
   return <li className={cn("min-w-0", actions && "recipe-with-action")}>
     <a className="recipe-card" href={recipeHref(recipe.id)} lang={recipe.lang} onClick={onOpen}>
-      <RecipePhoto recipe={recipe} blob={image} />
+      <RecipePhoto recipe={recipe} store={store} blob={image} />
       {favorite && <span className="favorite-marker" aria-label="Ulubiony" lang="pl"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
       <div className="card-content">
         <h2 className="recipe-title card-title">{recipe.title}</h2>
@@ -110,7 +111,7 @@ export function Library({ store }: { store: LibraryStore }) {
   const status = state.status.kind
   const auth = status === 'authError'
   const warning = auth || status === 'error'
-  const label = syncLabel[status]
+  const label = state.status.kind === 'rateLimited' ? rateLimitLabel(state.status.until) : syncLabel[state.status.kind]
   const syncName = warning ? label + '. Otwórz ustawienia'
     : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
   const clear = () => {
@@ -132,7 +133,7 @@ export function Library({ store }: { store: LibraryStore }) {
           <span className="tabular-nums">{state.catalogue ? recipeCount(recipes.length) : 'Zapisane przepisy'}</span>
           <span aria-hidden="true">·</span>
           <button type="button" className={cn('sync-status', warning && 'is-warning')} aria-label={syncName}
-            disabled={status === 'syncing'}
+            disabled={status === 'syncing' || status === 'rateLimited'}
             onClick={() => {
               if (warning) location.hash = settingsHref
               else void store.sync()
@@ -223,7 +224,7 @@ export function Library({ store }: { store: LibraryStore }) {
           : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => {
             const user = userFor(state, recipe.id)
             return <RecipeCard key={recipe.id} recipe={recipe} favorite={user?.favorite} rating={user?.rating}
-              image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />
+              store={store} image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />
           })}</ul>)}
       </>}
     </main>

@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest'
 import type { RecipeId } from '../../shared/recipe'
 import { LibraryStore, listsFor, userFor, visibleProfiles, viewingProfile } from './library-store'
 import { isListId, isProfileId, listPath, userPath } from './profiles'
-import type { LibrarySource } from './source'
+import { GitHubSource, type LibrarySource } from './source'
 
 const id = 'r1' as RecipeId
 function profileId(value: string) {
@@ -23,11 +23,15 @@ const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value
 const config = { schema: 1, profiles: [{ id: ala, name: 'Ala', role: 'admin' }, { id: olek, name: 'Olek', role: 'member' }] }
 const profileSnapshot = { 'profiles.json': 'test-config' }
 
-function scopedSource(source: LibrarySource): LibrarySource {
+type FixtureSource = Omit<LibrarySource, 'readTexts'>
+
+function scopedSource(source: FixtureSource): LibrarySource {
   return {
     ...source,
     snapshot: async () => ({ ...await source.snapshot(), ...profileSnapshot }),
-    readBlob: (sha) => sha === 'test-config' ? Promise.resolve(encode(config)) : source.readBlob(sha),
+    readTexts: async (shas) => new Map(await Promise.all(shas.map(async (sha): Promise<[string, string]> => [
+      sha, new TextDecoder().decode(sha === 'test-config' ? encode(config) : await source.readBlob(sha)),
+    ]))),
   }
 }
 
@@ -38,7 +42,7 @@ it('utrzymuje najnowszą zmianę w outboxie po przeładowaniu i wysyła ją po o
     readBlob: vi.fn(async () => new Uint8Array()),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('saved'),
-  } satisfies LibrarySource
+  } satisfies FixtureSource
   const createStore = () => new LibraryStore(Promise.resolve(scopedSource(source)), 'outbox-test', () => connected, ala)
   const store = createStore()
   expect(await store.sync()).toBe(true)
@@ -74,7 +78,7 @@ it('otwiera ostatnią migawkę offline i pomija pobieranie zapisanych blobów pr
     readBlob: vi.fn(async () => new TextEncoder().encode(JSON.stringify({ id, title: 'Żurek', image: null }))),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('unused'),
-  } satisfies LibrarySource
+  } satisfies FixtureSource
   const createStore = () => new LibraryStore(Promise.resolve(scopedSource(source)), 'cache-test', () => connected, ala)
   expect(await createStore().sync()).toBe(true)
   connected = false
@@ -92,7 +96,7 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
     readBlob: vi.fn(async () => new Uint8Array()),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('saved'),
-  } satisfies LibrarySource
+  } satisfies FixtureSource
   const store = new LibraryStore(Promise.resolve(scopedSource(source)), 'inflight-edit', () => true, ala)
   const editing = new Promise<void>((resolve) => {
     const unsubscribe = store.subscribe(() => {
@@ -116,108 +120,251 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
   }), undefined)
 })
 
-it('pobiera najwyżej sześć blobów jednocześnie', async () => {
-  let inFlight = 0
-  let max = 0
-  const pending: Array<() => void> = []
-  const files = new Map<string, Uint8Array<ArrayBuffer>>()
-  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
-  for (let index = 0; index < 8; index++) {
-    const id = 'r' + index
-    const path = 'images/' + id + '.webp'
-    files.set('recipes/' + id + '.json', encode({ id, source: { capturedAt: new Date(index * 1000).toISOString() }, image: { path, mime: 'image/webp' } }))
-    files.set('profiles/ala/user/' + id + '.json', encode({ id }))
-    files.set(path, new Uint8Array([index]))
-  }
-  const source = {
-    snapshot: vi.fn(async () => Object.fromEntries(Array.from(files.keys(), (path) => [path, 'pool:' + path]))),
-    readBlob: vi.fn(async (sha: string) => {
-      inFlight += 1
-      max = Math.max(max, inFlight)
-      await new Promise<void>((resolve) => { pending.push(resolve) })
-      inFlight -= 1
-      return files.get(sha.slice('pool:'.length))!
-    }),
-    delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
-    write: vi.fn<LibrarySource['write']>().mockResolvedValue('unused'),
-  } satisfies LibrarySource
-  const store = new LibraryStore(Promise.resolve(scopedSource(source)), 'pool-test', () => true, ala)
-  const syncing = store.sync()
-  let imagePublications = 0
-  let previousImages = store.getState().catalogue?.images
-  const unsubscribe = store.subscribe(() => {
-    const images = store.getState().catalogue?.images
-    if (images !== previousImages && images && Object.keys(images).length) imagePublications += 1
-    previousImages = images
-  })
-  for (let finished = 0; finished < files.size; finished++) {
-    await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0), { interval: 5 })
-    pending.shift()!()
-  }
-  expect(await syncing).toBe(true)
-  unsubscribe()
-  expect(max).toBe(6)
-  expect(source.readBlob).toHaveBeenCalledTimes(24)
-  expect(store.getState().catalogue?.recipes).toHaveLength(8)
-  expect(Object.keys(store.getState().catalogue!.users.get(ala) ?? {})).toHaveLength(8)
-  expect(Object.keys(store.getState().catalogue!.images)).toHaveLength(8)
-  expect(imagePublications).toBeLessThan(8)
-})
-
-it('udostępnia tytuły i obrazy z pamięci, gdy reszta obrazów jeszcze się pobiera', async () => {
-  const cachePath = 'images/cache.webp'
-  const newerPath = 'images/newer.webp'
-  const duplicatePath = 'images/duplicate.webp'
-  const olderPath = 'images/older.webp'
-  const recipes = {
-    cache: { title: 'Z pamięci', source: { capturedAt: '2026-11-10T12:00:00Z' }, image: { path: cachePath, mime: 'image/webp' } },
-    newer: { title: 'Nowszy', source: { capturedAt: '2026-11-20T12:00:00Z' }, image: { path: newerPath, mime: 'image/webp' } },
-    duplicate: { title: 'To samo zdjęcie', source: { capturedAt: '2026-11-15T12:00:00Z' }, image: { path: duplicatePath, mime: 'image/webp' } },
-    older: { title: 'Starszy', source: { capturedAt: '2026-11-01T12:00:00Z' }, image: { path: olderPath, mime: 'image/webp' } },
-  }
-  const files = { 'recipes/cache.json': 'titles:cache', [cachePath]: 'photos:cache' }
-  let snapshot: Record<string, string> = files
-  let releaseNewer = () => {}
-  let releaseOlder = () => {}
-  const newer = new Promise<void>((resolve) => { releaseNewer = resolve })
-  const older = new Promise<void>((resolve) => { releaseOlder = resolve })
+it('loads requested photos only, deduplicates SHA, cancels queued work and publishes batches', async () => {
+  const images = Array.from({ length: 10 }, (_, index) => ({
+    path: 'images/' + index + '.webp', mime: 'image/webp' as const, width: 1, height: 1,
+  }))
+  const shas = images.map((_, index) => 'pool-photo:' + (index === 7 ? 0 : index))
+  const snapshot = Object.fromEntries(images.flatMap(({ path }, index) => [
+    ['recipes/r' + index + '.json', 'pool-recipe:' + index], [path, shas[index]],
+  ]))
+  const pending: (() => void)[] = []
   const source = {
     snapshot: async () => snapshot,
-    readBlob: vi.fn(async (sha: string) => {
-      if (sha === 'photos:newer') await newer
-      if (sha === 'photos:older') await older
-      const recipe = Object.entries(recipes).find(([key]) => sha === 'titles:' + key)?.[1]
-      if (recipe) {
-        return new TextEncoder().encode(JSON.stringify(recipe))
-      }
+    readTexts: async (keys: string[]) => new Map(keys.map((sha) => [
+      sha, JSON.stringify({ image: images[Number(sha.split(':')[1])] }),
+    ])),
+    readBlob: vi.fn(async (_sha: string) => {
+      await new Promise<void>((resolve) => { pending.push(resolve) })
       return new Uint8Array([1])
     }),
-    delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
-    write: vi.fn<LibrarySource['write']>().mockResolvedValue('unused'),
+    write: async () => 'unused',
+    delete: async () => {},
   } satisfies LibrarySource
-  const store = new LibraryStore(Promise.resolve(scopedSource(source)), 'progressive-test', () => true, ala)
+  const open = () => new LibraryStore(Promise.resolve(source), 'photo-pool-v2', () => true)
+  const store = open()
   expect(await store.sync()).toBe(true)
-  source.readBlob.mockClear()
-  snapshot = {
-    ...files, 'recipes/older.json': 'titles:older', 'recipes/newer.json': 'titles:newer', 'recipes/duplicate.json': 'titles:duplicate',
-    [olderPath]: 'photos:older', [newerPath]: 'photos:newer', [duplicatePath]: 'photos:newer',
+  expect(source.readBlob).not.toHaveBeenCalled()
+
+  let publications = 0
+  const unsubscribe = store.subscribe(() => { publications += 1 })
+  const interests = images.slice(0, 9).map((image) => store.requestPhoto(image))
+  await vi.waitFor(() => expect(source.readBlob).toHaveBeenCalledTimes(6))
+  interests[6]()
+  pending.splice(0).forEach((release) => release())
+  await vi.waitFor(() => expect(source.readBlob).toHaveBeenCalledTimes(7))
+  expect(source.readBlob.mock.calls.flat()).toEqual([...shas.slice(0, 6), shas[8]])
+  pending.splice(0).forEach((release) => release())
+  await vi.waitFor(() => expect(Object.keys(store.getState().catalogue?.images ?? {})).toHaveLength(8))
+  expect(publications).toBeLessThan(8)
+  expect(store.getState().catalogue?.images[images[0].path]).toBe(store.getState().catalogue?.images[images[7].path])
+  unsubscribe()
+  interests.forEach((cancel) => cancel())
+
+  const reopened = open()
+  expect(await reopened.sync()).toBe(true)
+  expect(Object.keys(reopened.getState().catalogue?.images ?? {})).toHaveLength(8)
+  expect(source.readBlob).toHaveBeenCalledTimes(7)
+})
+
+it('retains the cached catalogue and outbox on a REST 403 and retries after reset', async () => {
+  const path = userPath(ala, id)
+  const tree = [
+    { type: 'blob', path: 'profiles.json', sha: 'rate-config' },
+    { type: 'blob', path: 'recipes/r1.json', sha: 'rate-recipe' },
+  ]
+  const now = Date.now()
+  const until = (Math.floor(now / 1000) + 60) * 1000
+  const texts = {
+    b0: { oid: 'rate-config', text: JSON.stringify(config) },
+    b1: { oid: 'rate-recipe', text: JSON.stringify({ id, title: 'Cached recipe' }) },
   }
-  const syncing = store.sync()
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"rate-tree"' } }))
+    .mockResolvedValueOnce(Response.json({ data: { repository: texts } }))
+    .mockResolvedValueOnce(Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: {
+      'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(until / 1000),
+    } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    .mockResolvedValueOnce(Response.json({ content: { sha: 'rate-saved' } }))
+  vi.stubGlobal('fetch', fetch)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.setSystemTime(now)
+  const open = () => new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'repo')), 'rate-retry', () => true, ala)
+  let stop = () => {}
   try {
-    await vi.waitFor(() => expect(source.readBlob).toHaveBeenCalledWith('photos:older'))
-    expect(source.readBlob.mock.calls.flat().filter((sha) => sha.startsWith('photos:'))).toEqual(['photos:newer', 'photos:older'])
-    expect(store.getState().catalogue?.recipes.map(({ title }) => title)).toEqual(['Z pamięci', 'Starszy', 'Nowszy', 'To samo zdjęcie'])
-    expect(Object.keys(store.getState().catalogue?.images ?? {})).toEqual([cachePath])
-    releaseNewer()
-    await vi.waitFor(() => expect(store.getState().catalogue?.images[newerPath]).toBeInstanceOf(Blob))
-    expect(store.getState().catalogue?.images[duplicatePath]).toBe(store.getState().catalogue?.images[newerPath])
-    expect(store.getState().catalogue?.images[olderPath]).toBeUndefined()
+    expect(await open().sync()).toBe(true)
+    const store = open()
+    stop = store.watch()
+    expect(await store.sync()).toBe(false)
+    expect(store.getState().catalogue?.recipes[0].title).toBe('Cached recipe')
+    expect(store.getState().status).toEqual({ kind: 'rateLimited', until })
+    expect(fetch.mock.calls[2][1].headers.get('if-none-match')).toBe('"rate-tree"')
+    await store.edit(id, { note: 'Pending' })
+    expect(store.getState().outbox.has(path)).toBe(true)
+    expect(fetch).toHaveBeenCalledTimes(3)
+
+    await vi.advanceTimersByTimeAsync(until + 2999 - now)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    const synced = new Promise<void>((resolve) => {
+      const unsubscribe = store.subscribe(() => {
+        if (store.getState().status.kind === 'synced') { unsubscribe(); resolve() }
+      })
+    })
+    await vi.advanceTimersByTimeAsync(1)
+    await synced
+    expect(store.getState().outbox.size).toBe(0)
+    expect(userFor(store.getState(), id).note).toBe('Pending')
+    expect(fetch.mock.calls.map(([url]) => url).filter((url) => url.endsWith('/contents/' + path))).toHaveLength(1)
   } finally {
-    releaseNewer()
-    releaseOlder()
-    expect(await syncing).toBe(true)
+    stop()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
   }
-  expect(store.getState().catalogue?.images[olderPath]).toBeInstanceOf(Blob)
+})
+
+it('publishes authError on a REST 401', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({}, { status: 401 })))
+  try {
+    const store = new LibraryStore(Promise.resolve(new GitHubSource('bad', 'owner', 'repo')), 'rate-auth', () => true)
+    expect(await store.sync()).toBe(false)
+    expect(store.getState().status.kind).toBe('authError')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('reserves the REST budget for writes and resumes queued photos after reset', async () => {
+  const now = Date.now()
+  const until = (Math.floor(now / 1000) + 60) * 1000
+  const image = { path: 'images/budget.webp', mime: 'image/webp' as const, width: 1, height: 1 }
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ tree: [
+      { path: 'profiles.json', type: 'blob', sha: 'budget-config' },
+      { path: 'recipes/r1.json', type: 'blob', sha: 'budget-recipe' },
+      { path: image.path, type: 'blob', sha: 'budget-photo' },
+    ] }, { headers: { 'x-ratelimit-remaining': '299', 'x-ratelimit-reset': String(until / 1000) } }))
+    .mockResolvedValueOnce(Response.json({ data: { repository: {
+      b0: { oid: 'budget-config', text: JSON.stringify(config) },
+      b1: { oid: 'budget-recipe', text: JSON.stringify({ id, image }) },
+    } } }, { headers: { 'x-ratelimit-remaining': '4999', 'x-ratelimit-reset': String(until / 1000 + 5) } }))
+    .mockResolvedValueOnce(Response.json({ content: { sha: 'budget-write' } }))
+    .mockResolvedValueOnce(Response.json({ content: 'AQ==' }))
+  vi.stubGlobal('fetch', fetch)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  vi.setSystemTime(now)
+  const store = new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'repo')), 'budget-photos', () => true, ala)
+  const stop = store.watch()
+  const cancel = store.requestPhoto(image)
+  try {
+    expect(await store.sync()).toBe(true)
+    await store.edit(id, { favorite: true })
+    expect(store.getState().outbox.size).toBe(0)
+    expect(fetch.mock.calls[2][1].method).toBe('PUT')
+    expect(store.getState().catalogue?.images[image.path]).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(until + 2999 - now)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetch).toHaveBeenCalledTimes(4)
+    expect(fetch.mock.calls[3][0]).toMatch(/\/git\/blobs\/budget-photo$/)
+    expect(store.getState().status.kind).toBe('synced')
+  } finally {
+    cancel()
+    stop()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('reuses a restored tree on 304 when switching from a member to an admin', async () => {
+  const adminPath = userPath(ala, id)
+  const memberPath = userPath(olek, id)
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ tree: [
+      { path: 'profiles.json', type: 'blob', sha: 'switch-config' },
+      { path: adminPath, type: 'blob', sha: 'switch-ala' },
+      { path: memberPath, type: 'blob', sha: 'switch-olek' },
+    ] }, { headers: { etag: '"switch"' } }))
+    .mockResolvedValueOnce(Response.json({ data: { repository: {
+      b0: { oid: 'switch-config', text: JSON.stringify(config) },
+    } } }))
+    .mockResolvedValueOnce(Response.json({ data: { repository: {
+      b0: { oid: 'switch-olek', text: JSON.stringify({ id, note: 'Member' }) },
+    } } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    .mockResolvedValueOnce(Response.json({ data: { repository: {
+      b0: { oid: 'switch-ala', text: JSON.stringify({ id, note: 'Admin' }) },
+    } } }))
+  vi.stubGlobal('fetch', fetch)
+  const source = () => Promise.resolve(new GitHubSource('token', 'owner', 'repo'))
+  const member = (connection: Promise<LibrarySource>) => new LibraryStore(connection, 'switch-member', () => true, olek)
+  try {
+    expect(await member(source()).sync()).toBe(true)
+    const reopenedSource = source()
+    const reopened = member(reopenedSource)
+    expect(await reopened.sync()).toBe(true)
+    expect(reopened.getState().catalogue?.snapshot).not.toHaveProperty(adminPath)
+    expect(fetch.mock.calls[3][1].headers.get('if-none-match')).toBe('"switch"')
+    const admin = new LibraryStore(reopenedSource, 'switch-admin', () => true, ala)
+    expect(await admin.sync()).toBe(true)
+    expect(userFor(admin.getState(), id).note).toBe('Admin')
+    expect(userFor(admin.getState(), id, olek).note).toBe('Member')
+    expect(fetch).toHaveBeenCalledTimes(5)
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
+it('fetches 250 uncached recipes in three queries with at most two in flight', async () => {
+  const tree = Array.from({ length: 252 }, (_, index) => ({
+    type: 'blob', path: 'recipes/r' + index + '.json', sha: 'batch-recipe-' + index,
+  }))
+  const endpoint = 'https://api.github.com/graphql'
+  let visibleTree = tree.slice(0, 2)
+  let active = 0
+  let max = 0
+  const batches: string[][] = []
+  const pending: (() => void)[] = []
+  let hold = false
+  const fetch = vi.fn(async (url: string, init: RequestInit) => {
+    if (url.endsWith('/git/trees/HEAD?recursive=1')) return Response.json({ tree: visibleTree })
+    expect(url).toBe(endpoint)
+    expect(init.method).toBe('POST')
+    const { query, variables } = JSON.parse(String(init.body))
+    expect(variables).toEqual({ owner: 'owner', name: 'recipes' })
+    const entries = [...String(query).matchAll(/(b\d+): object\(oid: "([^"]+)"\)/g)]
+    batches.push(entries.map(([, , sha]) => sha))
+    active += 1
+    max = Math.max(max, active)
+    if (hold) await new Promise<void>((resolve) => { pending.push(resolve) })
+    active -= 1
+    return Response.json({ data: { repository: Object.fromEntries(entries.map(([, alias, oid]) => [
+      alias, { oid, text: JSON.stringify({ title: oid }) },
+    ])) } })
+  })
+  vi.stubGlobal('fetch', fetch)
+  const open = () => new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'recipes')), 'graphql-batch', () => true)
+  try {
+    expect(await open().sync()).toBe(true)
+    visibleTree = tree
+    batches.length = 0
+    hold = true
+    const store = open()
+    const syncing = store.sync()
+    await vi.waitFor(() => expect(pending).toHaveLength(2))
+    expect(batches).toHaveLength(2)
+    pending.shift()?.()
+    await vi.waitFor(() => expect(batches).toHaveLength(3))
+    pending.splice(0).forEach((release) => release())
+    expect(await syncing).toBe(true)
+    expect(max).toBe(2)
+    expect(batches.map((batch) => batch.length)).toEqual([100, 100, 50])
+    expect(batches.flat()).toEqual(tree.slice(2).map(({ sha }) => sha))
+    expect(store.getState().catalogue?.recipes).toHaveLength(252)
+  } finally {
+    pending.splice(0).forEach((release) => release())
+    vi.unstubAllGlobals()
+  }
 })
 
 const stamp = '2026-11-20T12:00:00Z'
@@ -237,7 +384,7 @@ function profileSource(prefix = 'sha:') {
     readBlob: vi.fn(async (sha: string) => encode(files[sha.slice(prefix.length)])),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('written'),
     delete: vi.fn<LibrarySource['delete']>().mockImplementation(async (path) => { delete snapshot[path] }),
-  } satisfies LibrarySource
+  } satisfies FixtureSource
 }
 
 it('trwale kolejkuje usunięcie listy offline i przekazuje aktualny SHA przy synchronizacji', async () => {

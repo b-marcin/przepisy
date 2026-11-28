@@ -8,6 +8,7 @@ export const accessToken = 'fixture-access-token-634196'
 export const replacementToken = 'fixture-replacement-token-520447'
 
 export async function mockGitHubProfiles(page: Page) {
+  await page.route('https://api.github.com/graphql', (route) => route.fulfill({ status: 403, json: {} }))
   await page.route('https://api.github.com/repos/b-marcin/przepisy-data/**', (route) => {
     const request = route.request()
     const authorization = request.headers().authorization

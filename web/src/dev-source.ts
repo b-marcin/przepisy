@@ -1,5 +1,5 @@
 import type { RecipeList, UserData } from '../../shared/recipe'
-import type { LibrarySource, Snapshot } from './source'
+import { mapLimited, type LibrarySource, type Snapshot } from './source'
 
 const endpoint = import.meta.env.BASE_URL + '__fixtures/'
 
@@ -23,6 +23,11 @@ export class DevSource implements LibrarySource {
     const response = await fetch(endpoint + 'blob/' + sha)
     if (!response.ok) throw new Error('Brak pliku testowego.')
     return new Uint8Array(await response.arrayBuffer())
+  }
+
+  async readTexts(shas: string[]) {
+    const decoder = new TextDecoder()
+    return new Map(await mapLimited(shas, 6, async (sha) => [sha, decoder.decode(await this.readBlob(sha))]))
   }
 
   async write(path: string, data: UserData | RecipeList) {

@@ -70,7 +70,8 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
     <Header store={store} />
     <main className="shell recipe-page">
       <div className={'recipe-hero' + (image ? ' has-photo' : '')}>
-        {image && <RecipePhoto recipe={recipe} blob={image} className="hero-photo" eager />}
+        {recipe.image && state.catalogue?.snapshot[recipe.image.path] &&
+          <RecipePhoto recipe={recipe} store={store} blob={image} className="hero-photo" eager />}
         <div className="hero-info">
           <h1 className="recipe-title" lang={recipe.lang}>{recipe.title}</h1>
           <ul className="recipe-facts tabular-nums">
