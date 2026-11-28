@@ -58,6 +58,9 @@ export function render(state) {
     case "needsSetup":
       return panel("Połącz bibliotekę", "Dodaj token GitHub w ustawieniach, aby zapisywać przepisy.",
         button("options", "Otwórz ustawienia"))
+    case "search":
+      return panel("Wyniki wyszukiwania Cookidoo", "Ustaw minimalną ocenę i liczbę ocen, aby zapisać pasujące przepisy w bibliotece.",
+        button("bulk", "Zapisz przepisy z wyników"))
     case "ready":
       return preview(state.parsed, state.exists)
     case "saving": {
@@ -87,11 +90,20 @@ function runPopup(root) {
       await chrome.runtime.openOptionsPage()
       return
     }
+    if (event === "bulk" && state?.type !== "search") return
     if (event === "retry" && (state?.type !== "error" || !state.retryable)) return
     const capture = event === "save" && state?.type === "ready" ? state :
       event === "retry" && state?.type === "error" ? state.capture : null
-    if (!capture && !["start", "retry"].includes(event)) return
+    if (!capture && !["start", "retry", "bulk"].includes(event)) return
     try {
+      if (event === "bulk") {
+        const { tab } = state
+        await chrome.tabs.create({
+          windowId: tab.windowId, index: tab.index + 1, url: chrome.runtime.getURL("bulk.html?tab=" + tab.id)
+        })
+        window.close()
+        return
+      }
       if (capture) {
         const { parsed, appUrl, client } = capture
         const setStep = step => show({ type: "saving", step })
@@ -106,13 +118,18 @@ function runPopup(root) {
       show({ type: "checking" })
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       const settings = await readSettings()
-      if (!globalThis.Cookidoo.recipeLocation(tab?.url)) {
+      const search = globalThis.Cookidoo.searchLocation(tab?.url)
+      if (!search && !globalThis.Cookidoo.recipeLocation(tab?.url)) {
         const appUrl = URL.parse(settings.appUrl)?.href ?? defaults.appUrl
         show({ type: "notRecipe", appUrl: /^https?:\/\//.test(appUrl) ? appUrl : defaults.appUrl })
         return
       }
       if (!settings.token?.trim()) {
         show({ type: "needsSetup" })
+        return
+      }
+      if (search) {
+        show({ type: "search", tab })
         return
       }
       const config = normalizeSettings(settings)

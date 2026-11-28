@@ -26,12 +26,12 @@ function toBase64(bytes) {
   return btoa(binary)
 }
 
-async function fetchPhoto(url) {
+export async function fetchPhoto(url, signal) {
   const address = URL.parse(url)
   if (address?.origin !== "https://assets.tmecosys.com") {
     throw new Error("Adres zdjęcia jest poza serwisem Cookidoo.")
   }
-  const response = await fetch(address, { credentials: "omit", redirect: "error" })
+  const response = await fetch(address, { credentials: "omit", redirect: "error", ...(signal && { signal }) })
   if (!response.ok) throw new Error("Nie udało się pobrać zdjęcia z Cookidoo.")
   const mime = response.headers.get("Content-Type")?.split(";")[0].trim().toLowerCase()
   const extension = imageExtensions.get(mime)
@@ -41,13 +41,19 @@ async function fetchPhoto(url) {
   return { mime, extension, content: toBase64(bytes) }
 }
 
-export function createGitHub({ token, repo }) {
+const recipeJson = (recipe, image) => JSON.stringify({ ...recipe, image }, null, 2) + "\n"
+const imageMetadata = (path, mime) => ({ path, mime, width: null, height: null })
+
+export function createGitHub({ token, repo }, {
+  fetch: send = globalThis.fetch, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  now = Date.now, onWait = () => {}
+} = {}) {
   const base = "https://api.github.com/repos/" + repo.split("/").map(encodeURIComponent).join("/")
   const contents = path => "/contents/" + path.split("/").map(encodeURIComponent).join("/")
   const headers = { Accept: "application/vnd.github+json", Authorization: "Bearer " + token }
 
   function request(path, init) {
-    return fetch(base + path, { ...init, headers: { ...headers, ...init?.headers }, cache: "no-store" })
+    return send(base + path, { ...init, headers: { ...headers, ...init?.headers }, cache: "no-store" })
   }
 
   async function checkConnection() {
@@ -85,16 +91,110 @@ export function createGitHub({ token, repo }) {
         const { mime, extension, content } = await fetchPhoto(imageUrl)
         const path = "images/" + recipe.id + "." + extension
         await putFile(path, content, message, (await getFile(path))?.sha)
-        image = { path, mime, width: null, height: null }
+        image = imageMetadata(path, mime)
       } catch {
         withoutPhoto = true
       }
     }
     setStep("recipe")
-    const json = JSON.stringify({ ...recipe, image }, null, 2) + "\n"
+    const json = recipeJson(recipe, image)
     await putFile(recipePath, toBase64(new TextEncoder().encode(json)), message, current?.sha)
     return { withoutPhoto }
   }
 
-  return { checkConnection, getFile, putFile, saveRecipe }
+  let branch
+  let lastWrite = -Infinity
+  async function git(path, method = "GET", data) {
+    for (;;) {
+      if (method !== "GET") {
+        const delay = lastWrite + 1000 - now()
+        if (delay > 0) await sleep(delay)
+        lastWrite = now()
+      }
+      const response = await request(path, {
+        method, ...(data && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
+      })
+      if (response.ok) return response.json()
+      const retryAfter = response.headers.get("retry-after")
+      const remaining = response.headers.get("x-ratelimit-remaining")
+      const reset = response.headers.get("x-ratelimit-reset")
+      if ([403, 429].includes(response.status) && (retryAfter !== null || remaining === "0")) {
+        const delay = retryAfter !== null && Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 :
+          reset && Number.isFinite(Number(reset)) ? Number(reset) * 1000 - now() : 60_000
+        const wait = Math.max(1000, delay)
+        onWait(now() + wait)
+        try { await sleep(wait) } finally { onWait(null) }
+        continue
+      }
+      throw new GitHubError(response.status)
+    }
+  }
+
+  async function listLibrary() {
+    const snapshot = await git("/git/trees/HEAD?recursive=1")
+    let entries = snapshot.tree
+    if (snapshot.truncated) {
+      const root = await git("/git/trees/HEAD")
+      const folders = root.tree.filter(entry => entry.type === "tree" && ["recipes", "images"].includes(entry.path))
+      entries = []
+      for (const folder of folders) {
+        const subtree = await git("/git/trees/" + encodeURIComponent(folder.sha))
+        if (subtree.truncated) throw new Error("Biblioteka jest za duża, aby odczytać wszystkie przepisy.")
+        entries.push(...subtree.tree.map(entry => ({ ...entry, path: folder.path + "/" + entry.path })))
+      }
+    }
+    const ids = new Set()
+    const images = new Map()
+    for (const { path, type } of entries) {
+      if (type !== "blob") continue
+      const recipe = path.match(/^recipes\/(r\d+)\.json$/i)
+      if (recipe) ids.add(recipe[1])
+      const image = path.match(/^images\/(r\d+)\.[^/]+$/i)
+      if (image) {
+        if (!images.has(image[1])) images.set(image[1], [])
+        images.get(image[1]).push(path)
+      }
+    }
+    return { ids, images }
+  }
+
+  async function flushBatch(captures, oldImages) {
+    if (!captures.length) return
+    const tree = []
+    const blob = (path, fields) => ({ path, mode: "100644", type: "blob", ...fields })
+    for (const { recipe, photo } of captures) {
+      let image = null
+      if (photo) {
+        const path = "images/" + recipe.id + "." + photo.extension
+        const { sha } = await git("/git/blobs", "POST", { content: photo.content, encoding: "base64" })
+        tree.push(blob(path, { sha }))
+        image = imageMetadata(path, photo.mime)
+      }
+      for (const path of oldImages.get(recipe.id) ?? []) {
+        if (path !== image?.path) tree.push(blob(path, { sha: null }))
+      }
+      tree.push(blob("recipes/" + recipe.id + ".json", { content: recipeJson(recipe, image) }))
+    }
+
+    branch ??= (await git("")).default_branch
+    const ref = "/heads/" + branch.split("/").map(encodeURIComponent).join("/")
+    for (let attempt = 0; ; attempt++) {
+      const { object: { sha: head } } = await git("/git/ref" + ref)
+      const { tree: { sha: base_tree } } = await git("/git/commits/" + encodeURIComponent(head))
+      const next = await git("/git/trees", "POST", { base_tree, tree })
+      const amount = captures.length
+      const noun = { one: "przepis", few: "przepisy", many: "przepisów" }[new Intl.PluralRules("pl").select(amount)]
+      const commit = await git("/git/commits", "POST", {
+        message: "Dodaj " + amount + " " + noun + " z Cookidoo", tree: next.sha, parents: [head]
+      })
+      try {
+        await git("/git/refs" + ref, "PATCH", { sha: commit.sha, force: false })
+        return
+      } catch (error) {
+        if (error.status !== 422 || attempt >= 5) throw error
+      }
+    }
+  }
+
+  return { checkConnection, getFile, putFile, saveRecipe, listLibrary, flushBatch }
 }

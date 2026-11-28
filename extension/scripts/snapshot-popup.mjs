@@ -17,6 +17,7 @@ const snapshots = {
   checking: { type: "checking" },
   notRecipe: { type: "notRecipe", appUrl },
   needsSetup: { type: "needsSetup" },
+  search: { type: "search" },
   ready: { type: "ready", parsed, exists: false },
   "ready-existing": { type: "ready", parsed, exists: true },
   "saving-image": { type: "saving", step: "image" },

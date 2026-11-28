@@ -5,7 +5,7 @@ import vm from "node:vm"
 import { parseHTML } from "linkedom"
 import parser from "../parse.js"
 
-const { parseCookidoo, parseSetting, recipeLocation } = parser
+const { parseCookidoo, parseSetting, recipeLocation, searchLocation } = parser
 const fixture = name => readFileSync(new URL("../../fixtures/cookidoo/" + name, import.meta.url), "utf8")
 const html = fixture("r111569.html")
 const expected = JSON.parse(fixture("r111569.expected.json"))
@@ -26,6 +26,31 @@ test("the classic script returns a capture on repeated injection in the same wor
   const script = new vm.Script(code)
   assert.equal(script.runInContext(context).recipe.id, "r111569")
   assert.equal(script.runInContext(context).recipe.id, "r111569")
+})
+
+test("extension pages expose the parser without reading their document", () => {
+  const code = readFileSync(new URL("../parse.js", import.meta.url), "utf8")
+  const context = vm.createContext({ location: { protocol: "chrome-extension:" }, URL })
+  assert.equal(new vm.Script(code).runInContext(context), undefined)
+  assert.equal(typeof context.Cookidoo.parseCookidoo, "function")
+})
+
+test("detached HTML resolves image URLs and only accepts HTTPS ingredient icons on the CDN", () => {
+  const doc = fixtureDocument()
+  doc.querySelector('meta[property="og:image"]').setAttribute("content", "/photo.jpg")
+  const sources = [
+    "//assets.tmecosys.com/image/ingredient", "http://assets.tmecosys.com/image/ingredient",
+    "https://assets.tmecosys.com.example/icon", "/local-icon", null
+  ]
+  const icons = [...doc.querySelectorAll("#ingredients-section img.recipe-ingredient__image")]
+  for (const [index, src] of sources.entries()) {
+    if (src === null) icons[index].removeAttribute("src")
+    else icons[index].setAttribute("src", src)
+  }
+  const { imageUrl, recipe } = parseCookidoo(doc, url)
+  assert.equal(imageUrl, new URL("/photo.jpg", url).href)
+  assert.deepEqual(recipe.ingredientGroups.flatMap(group => group.items).slice(0, sources.length).map(item => item.icon),
+    ["https://assets.tmecosys.com/image/ingredient", null, null, null, null])
 })
 
 const settings = [
@@ -79,8 +104,8 @@ test("headings group lists and inline markup preserves spaces at Thermomix chips
     '<ol><li> <em>Wymieszaj </em><span><nobr>8 sec/speed 2</nobr></span>  dokładnie. </li></ol>'
   const { recipe } = parseCookidoo(doc, url)
   assert.deepEqual(recipe.ingredientGroups, [
-    { title: "Ciasto", items: [{ text: "1 jajko", note: null }] },
-    { title: "Polewa", items: [{ text: "20 g cukru", note: "pudru" }] }
+    { title: "Ciasto", items: [{ text: "1 jajko", note: null, icon: null }] },
+    { title: "Polewa", items: [{ text: "20 g cukru", note: "pudru", icon: null }] }
   ])
   assert.deepEqual(recipe.stepGroups, [{
     title: "Ciasto", steps: [{ segments: [
@@ -88,6 +113,16 @@ test("headings group lists and inline markup preserves spaces at Thermomix chips
       { kind: "text", text: " dokładnie." }
     ] }]
   }])
+})
+
+test("Cookidoo search routes accept localized markets and reject other tabs", () => {
+  assert.deepEqual(searchLocation("https://www.cookidoo.com.au/search/en-AU?page=9"), {
+    origin: "https://www.cookidoo.com.au", lang: "en-AU"
+  })
+  for (const input of ["http://cookidoo.pl/search/pl", "https://cookidoo.pl.example/search/pl",
+    "https://cookidoo.pl/search/", "https://cookidoo.pl/recipes/recipe/pl/r42", undefined]) {
+    assert.equal(searchLocation(input), null)
+  }
 })
 
 test("missing title and missing ingredients return specific failures", () => {
