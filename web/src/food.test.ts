@@ -18,6 +18,12 @@ describe('biblioteka', () => {
     expect(recipeSearch('żurek marchew')(recipe)).toBe(false)
   })
 
+  it('matches category names across diacritics and in combination with other recipe text', () => {
+    expect(recipeSearch('zupy slaski')(recipe, ['Zupy'])).toBe(true)
+    expect(recipeSearch('dania glowne miesne')(recipe, ['Dania główne – mięsne'])).toBe(true)
+    expect(recipeSearch('zupy')(recipe)).toBe(false)
+  })
+
   it.each([[0, '0 przepisów'], [1, '1 przepis'], [2, '2 przepisy'], [5, '5 przepisów'], [12, '12 przepisów'], [22, '22 przepisy']])(
     'odmienia liczbę %i', (count, expected) => expect(recipeCount(count)).toBe(expected),
   )

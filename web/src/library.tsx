@@ -6,6 +6,8 @@ import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Users, X } from 'lucide-react'
 import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
+import { categories } from '../../shared/categories'
+import { categoryNames } from './categories'
 import { difficultyLevel, minutesLabel, recipeCount, recipeSearch, reviewCount, type DifficultyLevel } from './food'
 import { LibraryStore, userFor, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
@@ -81,11 +83,13 @@ type LibraryView = {
   favorite: boolean
   time: string[]
   difficulty: DifficultyLevel[]
+  category: string[]
   tags: string[]
   sort: keyof typeof sorters
 }
 
-let view: LibraryView = { query: '', favorite: false, time: [], difficulty: [], tags: [], sort: 'recent' }
+const emptyFilters = { query: '', favorite: false, time: [], difficulty: [], category: [], tags: [] }
+let view: LibraryView = { ...emptyFilters, sort: 'recent' }
 const viewListeners = new Set<() => void>()
 const getView = () => view
 
@@ -99,14 +103,19 @@ function updateView(change: Partial<LibraryView>) {
   viewListeners.forEach((listener) => listener())
 }
 
+export function filterLibraryByCategory(id: string) {
+  updateView({ ...emptyFilters, category: [id] })
+}
+
 function isSort(value: unknown): value is LibraryView['sort'] {
   return typeof value === 'string' && Object.hasOwn(sorters, value)
 }
 
 export function Library({ store }: { store: LibraryStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
-  const { query, favorite, time, difficulty: selectedDifficulty, tags, sort } = useSyncExternalStore(subscribeView, getView)
+  const { query, favorite, time, difficulty: selectedDifficulty, category: selectedCategory, tags, sort } = useSyncExternalStore(subscribeView, getView)
   const [difficultyOpen, setDifficultyOpen] = useState(false)
+  const [categoryOpen, setCategoryOpen] = useState(false)
   const [tagsOpen, setTagsOpen] = useState(false)
   const recipes = state.catalogue?.recipes ?? noRecipes
   const difficultyCounts = useMemo(() => {
@@ -118,12 +127,26 @@ export function Library({ store }: { store: LibraryStore }) {
     return counts
   }, [recipes])
   const hasCatalogue = !!state.catalogue
+  const categoryLookup = state.catalogue?.categories
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const recipe of recipes) {
+      for (const id of categoryLookup?.get(recipe.id) ?? []) counts.set(id, (counts.get(id) ?? 0) + 1)
+    }
+    return counts
+  }, [recipes, categoryLookup])
+  const category = useMemo(() => hasCatalogue
+    ? selectedCategory.filter((id) => categoryCounts.has(id)) : selectedCategory,
+  [hasCatalogue, selectedCategory, categoryCounts])
   const difficulty = useMemo(() => hasCatalogue
     ? selectedDifficulty.filter((level) => difficultyCounts[level] > 0) : selectedDifficulty,
   [hasCatalogue, selectedDifficulty, difficultyCounts])
   useEffect(() => {
     if (difficulty.length !== selectedDifficulty.length) updateView({ difficulty })
   }, [difficulty, selectedDifficulty])
+  useEffect(() => {
+    if (category.length !== selectedCategory.length) updateView({ category })
+  }, [category, selectedCategory])
   const rankedTags = useMemo(() => {
     const counts = new Map<string, number>()
     for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
@@ -134,15 +157,17 @@ export function Library({ store }: { store: LibraryStore }) {
     const matches = recipeSearch(query)
     const user = (recipe: Recipe) => userFor(state, recipe.id)
     return recipes.filter((recipe) => {
-      if (!matches(recipe) ||
+      const ids = categoryLookup?.get(recipe.id)
+      if ((category.length && !ids?.some((id) => category.includes(id))) ||
         (favorite && !user(recipe)?.favorite) ||
         (bucket && (recipe.times.totalMin === null || !bucket.match(recipe.times.totalMin))) ||
         !tags.every((tag) => recipe.tags.includes(tag))) return false
+      if (!matches(recipe, query && ids ? ids.map((id) => categoryNames.get(id) ?? '') : [])) return false
       if (!difficulty.length) return true
       const level = difficultyLevel(recipe.difficulty)
       return level !== null && difficulty.includes(level)
     }).sort((a, b) => sorters[sort].compare(a, b, user))
-  }, [recipes, query, favorite, bucket, tags, difficulty, sort, state])
+  }, [recipes, query, favorite, bucket, tags, difficulty, category, categoryLookup, sort, state])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -151,7 +176,7 @@ export function Library({ store }: { store: LibraryStore }) {
   const label = syncLabel(state.status)
   const syncName = warning ? label + '. Otwórz ustawienia'
     : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
-  const clear = () => updateView({ query: '', favorite: false, time: [], tags: [], difficulty: [] })
+  const clear = () => updateView(emptyFilters)
   const toggleTag = (tag: string, pressed: boolean) => updateView({
     tags: pressed ? [...new Set([...view.tags, tag])] : view.tags.filter((selected) => selected !== tag),
   })
@@ -209,6 +234,26 @@ export function Library({ store }: { store: LibraryStore }) {
           </div>
           <div className="filter-row">
             <Toggle pressed={favorite} onPressedChange={(value) => updateView({ favorite: value })} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
+            {categoryCounts.size > 0 && <Popover.Root open={categoryOpen} onOpenChange={setCategoryOpen}>
+              <Popover.Trigger className="chip" data-filter-active={category.length > 0 || undefined}>
+                <span className="tabular-nums">Kategoria{category.length > 0 && ' · ' + category.length}</span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </Popover.Trigger>
+              <Popover.Portal><Popover.Positioner align="start" sideOffset={6} className="floating">
+                <Popover.Popup className="popover category-popover" aria-label="Filtr kategorii">
+                  <ToggleGroup multiple orientation="vertical" value={category} onValueChange={(value) => {
+                    updateView({ category: value })
+                    setCategoryOpen(false)
+                  }} aria-label="Kategoria" className="filter-options">
+                    {categories.filter(({ id }) => categoryCounts.has(id)).map(({ id, name }) => (
+                      <Toggle key={id} value={id} className="chip">
+                        {name} <span className="tabular-nums">{categoryCounts.get(id)}</span>
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                </Popover.Popup>
+              </Popover.Positioner></Popover.Portal>
+            </Popover.Root>}
             {Object.values(difficultyCounts).some(Boolean) && <Popover.Root open={difficultyOpen} onOpenChange={setDifficultyOpen}>
               <Popover.Trigger className="chip" data-filter-active={difficulty.length > 0 || undefined}>
                 <span className="tabular-nums">Trudność{difficulty.length > 0 && ' · ' + difficulty.length}</span>
@@ -219,7 +264,7 @@ export function Library({ store }: { store: LibraryStore }) {
                   <ToggleGroup multiple orientation="vertical" value={difficulty} onValueChange={(value) => {
                     updateView({ difficulty: value })
                     setDifficultyOpen(false)
-                  }} aria-label="Trudność" className="difficulty-options">
+                  }} aria-label="Trudność" className="filter-options">
                     {difficulties.filter(({ level }) => difficultyCounts[level] > 0).map(({ level, label }) => (
                       <Toggle key={level} value={level} className="chip">
                         {label} <span className="tabular-nums">{difficultyCounts[level]}</span>

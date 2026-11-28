@@ -21,7 +21,7 @@ const searchText = new WeakMap<Recipe, string>()
 
 export function recipeSearch(query: string) {
   const terms = normalize(query.trim()).split(/\s+/).filter(Boolean)
-  return (recipe: Recipe) => {
+  return (recipe: Recipe, categoryLabels: readonly string[] = []) => {
     if (!terms.length) return true
     let searchable = searchText.get(recipe)
     if (searchable === undefined) {
@@ -31,7 +31,8 @@ export function recipeSearch(query: string) {
       ].join(' '))
       searchText.set(recipe, searchable)
     }
-    return terms.every((term) => searchable.includes(term))
+    const categoryText = categoryLabels.length ? normalize(categoryLabels.join(' ')) : ''
+    return terms.every((term) => searchable.includes(term) || categoryText.includes(term))
   }
 }
 

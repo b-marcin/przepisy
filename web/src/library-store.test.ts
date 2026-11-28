@@ -93,6 +93,58 @@ it('otwiera ostatnią migawkę offline i pomija pobieranie zapisanych blobów pr
   expect(source.readBlob).toHaveBeenCalledTimes(1)
 })
 
+it('caches shared categories offline and replaces them when the snapshot SHA changes', async () => {
+  let online = true
+  const soup = 'VrkNavCategory-RPF-002'
+  const bread = 'VrkNavCategory-RPF-014'
+  const files = { 'recipes/r1.json': 'category-test-recipe', 'categories.json': 'category-test-soup' }
+  const blobs = new Map([
+    ['category-test-recipe', encode({ id, title: 'Przepis', image: null })],
+    ['category-test-soup', encode({ schema: 1, recipes: { [id]: [soup] } })],
+    ['category-test-bread', encode({ schema: 1, recipes: { [id]: [bread] } })],
+    ['category-test-invalid', new TextEncoder().encode('{ "schema": 1,')],
+  ])
+  const source = {
+    snapshot: async () => ({ files: { ...files } }),
+    readBlob: vi.fn(async (sha: string) => {
+      const blob = blobs.get(sha)
+      if (!blob) throw new Error('Unknown fixture SHA')
+      return blob
+    }),
+    delete: vi.fn<LibrarySource['delete']>(),
+    write: vi.fn<LibrarySource['write']>(),
+  } satisfies FixtureSource
+  const createStore = () => new LibraryStore(Promise.resolve(scopedSource(source)), 'category-cache', () => online, ala)
+
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(0)
+    expect(await createStore().sync()).toBe(true)
+    online = false
+    const store = createStore()
+    expect(await store.sync()).toBe(false)
+    store.view(olek)
+    expect(viewingProfile(store.getState())?.id).toBe(olek)
+    expect(store.getState().catalogue?.categories?.get(id)).toEqual([soup])
+    expect(source.readBlob).toHaveBeenCalledTimes(2)
+
+    online = true
+    files['categories.json'] = 'category-test-bread'
+    expect(await store.sync()).toBe(true)
+    expect(store.getState().catalogue?.categories?.get(id)).toEqual([bread])
+    expect(source.readBlob).toHaveBeenCalledTimes(3)
+    expect(source.readBlob).toHaveBeenLastCalledWith('category-test-bread')
+
+    vi.setSystemTime(30_000)
+    files['categories.json'] = 'category-test-invalid'
+    expect(await store.sync()).toBe(true)
+    expect(store.getState().catalogue?.categories).toBeNull()
+    expect(store.getState().catalogue?.recipes).toHaveLength(1)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa', async () => {
   const source = {
     snapshot: vi.fn(async () => ({ files: {} })),

@@ -19,12 +19,14 @@ describe('GitHubSource', () => {
       { type: 'blob', path: 'profiles/ala/user/r1.json', sha: 'c' },
       { type: 'blob', path: 'user/r1.json', sha: 'legacy' },
       { type: 'blob', path: 'profiles.json', sha: 'profiles' },
+      { type: 'blob', path: 'categories.json', sha: 'categories' },
       { type: 'tree', path: 'recipes', sha: 'd' },
       { type: 'blob', path: 'README.md', sha: 'e' },
     ] }))
     vi.stubGlobal('fetch', fetch)
     expect(await source.snapshot()).toEqual({ files: {
       'recipes/r1.json': 'a', 'images/r1.avif': 'b', 'profiles/ala/user/r1.json': 'c', 'profiles.json': 'profiles',
+      'categories.json': 'categories',
     } })
     expect(fetch).toHaveBeenCalledExactlyOnceWith(root + '/git/trees/HEAD?recursive=1',
       expect.objectContaining({ headers: new Headers({ Authorization: 'Bearer token', Accept: 'application/vnd.github+json' }) }))

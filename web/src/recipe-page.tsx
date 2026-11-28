@@ -2,12 +2,14 @@ import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ChefHat, Clock3, ExternalLink, Gauge, Heart, Star, Timer, Users } from 'lucide-react'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { categories } from '../../shared/categories'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel } from './food'
+import { filterLibraryByCategory } from './library'
 import { canEdit, LibraryStore, pendingUser, recipePhoto, userFor, viewingProfile } from './library-store'
 import { RecipeLists } from './lists'
 import { Ingredients, StepContent, useChecklist } from './recipe-parts'
-import { cookHref } from './router'
+import { cookHref, libraryHref } from './router'
 import { CookidooRating, Header, RecipePhoto, type BackLink } from './ui'
 
 const ratings: NonNullable<UserData['rating']>[] = [1, 2, 3, 4, 5]
@@ -65,6 +67,8 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
   const profile = viewingProfile(state)
   const checklist = useChecklist(recipe.id)
   const photo = recipePhoto(state, recipe)
+  const categoryIds = state.catalogue?.categories?.get(recipe.id)
+  const recipeCategories = categoryIds?.length ? categories.filter(({ id }) => categoryIds.includes(id)) : []
   let stepNumber = 0
   return <>
     <Header store={store} back={back} />
@@ -82,6 +86,14 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
             {recipe.devices.length > 0 && <li className="device-facts">{recipe.devices.map((device) =>
               <span key={device} className="device-badge">{device}</span>)}</li>}
           </ul>
+          {recipeCategories.length > 0 && <ul className="recipe-categories" aria-label="Kategorie">
+            {recipeCategories.map(({ id, name }) => <li key={id}>
+              <button type="button" className="category-link" onClick={() => {
+                filterLibraryByCategory(id)
+                location.hash = libraryHref
+              }}><span>{name}</span></button>
+            </li>)}
+          </ul>}
           {editable ? <div className="rating-block" role="group" aria-labelledby="user-rating">
             <p className="rating-label" id="user-rating">Twoja ocena</p>
             <div className="rating-controls">
