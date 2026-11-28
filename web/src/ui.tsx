@@ -6,7 +6,7 @@ import { ArrowLeft, BookOpen, Check, ChevronDown, Eye, Settings2, Star } from 'l
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Profile, Recipe } from '../../shared/recipe'
 import { ratingLabel, reviewCount, reviewLabel } from './food'
-import { deviceProfile, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { deviceProfile, recipePhoto, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
 import { libraryHref, listsHref, settingsHref } from './router'
 
 export function cn(...inputs: ClassValue[]) {
@@ -113,9 +113,10 @@ function watchPhoto(target: Element, onVisibility: (nearby: boolean) => void) {
   }
 }
 
-export function RecipePhoto({ recipe, store, blob, className, eager = false }: {
-  recipe: Recipe; store: LibraryStore; blob?: Blob; className?: string; eager?: boolean
+export function RecipePhoto({ recipe, store, className, eager = false }: {
+  recipe: Recipe; store: LibraryStore; className?: string; eager?: boolean
 }) {
+  const blob = useSyncExternalStore(store.subscribe, () => recipePhoto(store.getState(), recipe)?.blob)
   const target = useRef<HTMLDivElement>(null)
   const [image, setImage] = useState<{ blob: Blob; url: string }>()
   useEffect(() => {

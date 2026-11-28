@@ -4,7 +4,7 @@ import { ChefHat, Clock3, ExternalLink, Gauge, Heart, Star, Timer, Users } from 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel } from './food'
-import { canEdit, LibraryStore, pendingUser, userFor, viewingProfile } from './library-store'
+import { canEdit, LibraryStore, pendingUser, recipePhoto, userFor, viewingProfile } from './library-store'
 import { RecipeLists } from './lists'
 import { Ingredients, StepContent, useChecklist } from './recipe-parts'
 import { cookHref } from './router'
@@ -64,14 +64,13 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
   const editable = canEdit(state)
   const profile = viewingProfile(state)
   const checklist = useChecklist(recipe.id)
-  const image = recipe.image ? state.catalogue?.images[recipe.image.path] : undefined
+  const photo = recipePhoto(state, recipe)
   let stepNumber = 0
   return <>
     <Header store={store} back={back} />
     <main className="shell recipe-page">
-      <div className={'recipe-hero' + (image ? ' has-photo' : '')}>
-        {recipe.image && state.catalogue?.snapshot[recipe.image.path] &&
-          <RecipePhoto recipe={recipe} store={store} blob={image} className="hero-photo" eager />}
+      <div className={'recipe-hero' + (photo?.blob ? ' has-photo' : '')}>
+        {photo && <RecipePhoto recipe={recipe} store={store} className="hero-photo" eager />}
         <div className="hero-info">
           <h1 className="recipe-title" lang={recipe.lang}>{recipe.title}</h1>
           <ul className="recipe-facts tabular-nums">

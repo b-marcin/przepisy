@@ -522,3 +522,28 @@ it('zachowuje niewysłane zmiany dla obu profili po wyczyszczeniu pamięci podr�
     [userPath(olek, id), 'Offline użytkownik'],
   ])
 })
+
+it('selects existing photo slots before and after loading the blob', async () => {
+  const { recipePhoto } = await import('./library-store')
+  const image = { path: 'images/selector.webp', mime: 'image/webp', width: 1, height: 1 }
+  const source = scopedSource({
+    snapshot: async () => ({ 'recipes/r1.json': 'selector-recipe', [image.path]: 'selector-photo' }),
+    readBlob: async (sha) => sha === 'selector-recipe' ? encode({ id, image }) : new Uint8Array([1]),
+    write: async () => 'unused',
+    delete: async () => {},
+  })
+  const store = new LibraryStore(Promise.resolve(source), 'photo-selector', () => true)
+  expect(await store.sync()).toBe(true)
+  const state = store.getState()
+  const recipe = state.catalogue?.recipes[0]
+  if (!recipe) throw new Error('Missing recipe fixture')
+  expect(recipePhoto(state, { ...recipe, image: null })).toBeUndefined()
+  expect(recipePhoto(state, { ...recipe, image: { ...image, path: 'images/missing.webp' } })).toBeUndefined()
+  expect(recipePhoto(state, recipe)).toEqual({ blob: undefined })
+  const cancel = store.requestPhoto(image)
+  try {
+    await vi.waitFor(() => expect(recipePhoto(store.getState(), recipe)?.blob).toBeInstanceOf(Blob))
+  } finally {
+    cancel()
+  }
+})

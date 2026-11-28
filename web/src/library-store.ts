@@ -78,6 +78,11 @@ export function userFor(state: LibraryState, id: RecipeId, profile = viewingProf
   }
 }
 
+export function recipePhoto({ catalogue }: LibraryState, { image }: Recipe): { blob?: Blob } | undefined {
+  if (!image || !catalogue?.snapshot[image.path]) return undefined
+  return { blob: catalogue.images[image.path] }
+}
+
 export function listsFor(state: LibraryState, profile = viewingProfile(state)?.id): RecipeList[] {
   if (!profile) return []
   const lists = new Map(state.catalogue?.lists.get(profile)?.map((list) => [list.id, list]))

@@ -5,7 +5,7 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { ListId, Profile, ProfileId, Recipe, RecipeId } from '../../shared/recipe'
 import { recipeCount } from './food'
 import { RecipeCard } from './library'
-import { canEdit, deviceProfile, listsFor, userFor, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { canEdit, deviceProfile, listsFor, recipePhoto, userFor, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
 import { favoriteListId } from './profiles'
 import { libraryHref, listHref, listsHref } from './router'
 import { Confirmation, Header, RecipePhoto, StandIn } from './ui'
@@ -98,13 +98,12 @@ function recipesFor(state: State, profile: ProfileId, ids?: RecipeId[]) {
 }
 
 function ListCover({ state, store, recipes, favorite }: { state: State; store: LibraryStore; recipes: Recipe[]; favorite: boolean }) {
-  const photos = recipes.filter(({ image }) => image && state.catalogue?.snapshot[image.path]).slice(0, 4)
+  const photos = recipes.filter((recipe) => recipePhoto(state, recipe)).slice(0, 4)
   if (!photos.length) return <div className="list-cover list-cover-empty" aria-hidden="true">
     {favorite ? <Heart size={30} /> : <Bookmark size={30} />}
   </div>
   return <div className="list-cover list-collage" data-photos={photos.length} aria-hidden="true">
-    {photos.map((recipe) => <RecipePhoto key={recipe.id} recipe={recipe} store={store}
-      blob={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />)}
+    {photos.map((recipe) => <RecipePhoto key={recipe.id} recipe={recipe} store={store} />)}
     {favorite && <span className="favorite-marker"><Heart size={16} fill="currentColor" /></span>}
   </div>
 }
@@ -195,7 +194,7 @@ export function ListPage({ store, profileId, id }: { store: LibraryStore; profil
             const user = userFor(state, recipe.id, profileId)
             const remove = () => list ? store.setListRecipe(profileId, list.id, recipe.id, false) : store.edit(recipe.id, { favorite: false })
             return <RecipeCard key={recipe.id} recipe={recipe} favorite={user.favorite} rating={user.rating}
-              store={store} image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} onOpen={() => store.view(profileId)}
+              store={store} onOpen={() => store.view(profileId)}
               actions={editable && <button className="button quiet remove-recipe" aria-label={'Usuń z listy: ' + recipe.title}
                 onClick={() => void remove()}><X size={17} aria-hidden="true" /> Usuń z listy</button>} />
           })}
