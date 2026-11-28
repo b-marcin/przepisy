@@ -72,7 +72,7 @@ function App() {
     onConnect={(next) => {
       if (next) localStorage.setItem(connectionKey, JSON.stringify(next))
       else localStorage.removeItem(connectionKey)
-      if (!next || next.repo.toLowerCase() !== connection?.repo.toLowerCase()) pick(null)
+      pick(null)
       setConnection(next)
       if (next) location.hash = settingsHref
     }} />

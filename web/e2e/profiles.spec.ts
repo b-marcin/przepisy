@@ -1,11 +1,11 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { resolve } from 'node:path'
-import { adminDevice, profileSnapshot } from './profiles-support'
+import { accessToken, adminDevice, mockGitHubProfiles, profileSnapshot, replacementToken } from './profiles-support'
 
-async function capture(page: Page, info: TestInfo, name: string) {
+async function capture(page: Page, info: TestInfo, name: string, scale: 'css' | 'device' = 'device') {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
-  await page.screenshot({ path: resolve('../out/screens', info.project.name, name + '.png'), animations: 'disabled', fullPage: name === 'recipe-lists' })
+  await page.screenshot({ path: resolve('../out/screens', info.project.name, name + '.png'), animations: 'disabled', fullPage: name === 'recipe-lists', scale })
 }
 
 const lists = (page: Page) => page.getByRole('link', { name: 'Listy', exact: true })
@@ -42,9 +42,111 @@ test('wybór profilu i prywatne listy użytkownika', async ({ page }, info) => {
   await page.goto('./#/listy/ala/aaaaaaaaaa')
   await expect(page.getByRole('heading', { name: 'Lista jest niedostępna' })).toBeVisible()
   await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
-  await expect(member).toHaveAttribute('aria-pressed', 'true')
-  await page.getByRole('button', { name: 'Ala Administrator' }).click()
+  await expect(page.locator('.device-profile-row')).toContainText('Olek')
+  await expect(member).toHaveCount(0)
+})
+
+async function connect(page: Page, token: string) {
+  await page.getByLabel('Token dostępu').fill(token)
+  await page.getByRole('button', { name: 'Połącz', exact: true }).click()
+}
+
+async function expectTokenAbsent(page: Page, token: string) {
+  const exposed = await page.evaluate((value) => document.documentElement.outerHTML.includes(value) ||
+    Array.from(document.querySelectorAll('input')).some((input) => input.value.includes(value)), token)
+  expect(exposed).toBe(false)
+}
+
+test('zmiana profilu wymaga tokenu, a odłączenie przywraca wybór profilu', async ({ page }, info) => {
+  await mockGitHubProfiles(page)
+  await page.goto('./#/ustawienia')
+  await connect(page, accessToken)
+  await expect(page.getByText('Połączono z b-marcin/przepisy-data')).toBeVisible()
+  const member = page.getByRole('button', { name: 'Olek Użytkownik' })
+  const admin = page.getByRole('button', { name: 'Ala Administrator' })
+  await expect(member).toBeVisible()
+  await expectTokenAbsent(page, accessToken)
+  await page.mouse.move(0, 0)
+  await capture(page, info, 'connected-github', 'css')
+  await member.click()
+  await expect(page.locator('.profile-chip')).toContainText('Olek')
+  await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
+  await page.reload()
+  const profile = page.locator('.device-profile-row')
+  await expect(profile).toContainText('Olek')
+  await expect(profile).toContainText('Użytkownik')
+  await expect(member).toHaveCount(0)
+  await expect(admin).toHaveCount(0)
+  await expect(page.getByLabel('Token dostępu')).toHaveCount(0)
+  await expectTokenAbsent(page, accessToken)
+  await capture(page, info, 'collapsed-profile', 'css')
+
+  const change = page.getByRole('button', { name: 'Zmień profil' })
+  const dialog = page.getByRole('dialog', { name: 'Zmień profil' })
+  const token = dialog.getByLabel('Token dostępu')
+  await change.click()
+  await expect(token).toHaveValue('')
+  await expect(token).toHaveAttribute('autocomplete', 'off')
+  await expectTokenAbsent(page, accessToken)
+  await token.fill('wrong-token')
+  await dialog.getByRole('button', { name: 'Dalej' }).click()
+  await expect(dialog.getByRole('alert')).toHaveText('Nieprawidłowy token.')
+  await expect(token).toBeFocused()
+  await expect(profile).toContainText('Olek')
+  await expect(admin).toHaveCount(0)
+  await capture(page, info, 'profile-token-error', 'css')
+  await dialog.getByRole('button', { name: 'Anuluj' }).click()
+  await expect(change).toBeFocused()
+  await change.click()
+  await expect(token).toHaveValue('')
+  await expect(dialog.getByRole('alert')).toHaveCount(0)
+  await token.fill('  ' + accessToken + '  ')
+  await token.press('Enter')
+  await expect(dialog).toHaveCount(0)
+  await expect(admin).toBeFocused()
+  await expectTokenAbsent(page, accessToken)
+  await admin.click()
   await expect(page.getByRole('button', { name: 'Profil: Ala' })).toBeVisible()
+  await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
+  await expect(profile).toContainText('Ala')
+  await expect(member).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Zmień token' }).click()
+  await page.getByLabel('Token dostępu').fill('unsaved-replacement')
+  await page.getByRole('button', { name: 'Odłącz to urządzenie' }).click()
+  await page.getByRole('alertdialog', { name: 'Odłączyć to urządzenie?' }).getByRole('button', { name: 'Odłącz', exact: true }).click()
+  await expect(page.getByLabel('Token dostępu')).toHaveValue('')
+  await expect(page.getByText('Połączono z b-marcin/przepisy-data')).toHaveCount(0)
+  await connect(page, accessToken)
+  await expect(page.getByText('Połączono z b-marcin/przepisy-data')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Kto używa tego urządzenia?' })).toBeVisible()
+  await expect(admin).toBeVisible()
+  await expect(member).toBeVisible()
+  await expect(profile).toHaveCount(0)
+})
+
+test('zmiana tokenu sprawdza połączenie i zeruje profil po udanym zapisie', async ({ page }) => {
+  await mockGitHubProfiles(page)
+  await page.goto('./#/ustawienia')
+  await connect(page, accessToken)
+  await expect(page.getByText('Połączono z b-marcin/przepisy-data')).toBeVisible()
+  await page.getByRole('button', { name: 'Olek Użytkownik' }).click()
+  await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
+  await page.getByRole('button', { name: 'Zmień token' }).click()
+  await expect(page.getByLabel('Token dostępu')).toHaveValue('')
+  await expect(page.getByLabel('Repozytorium')).toHaveValue('b-marcin/przepisy-data')
+  await expectTokenAbsent(page, accessToken)
+  await connect(page, 'rejected-token')
+  await expect(page.getByRole('alert')).toHaveText('GitHub odrzucił token.')
+  await expect(page.locator('.device-profile-row')).toContainText('Olek')
+  await expectTokenAbsent(page, accessToken)
+  await connect(page, replacementToken)
+  await expect(page.getByLabel('Token dostępu')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: 'Kto używa tego urządzenia?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Olek Użytkownik' })).toBeVisible()
+  await expectTokenAbsent(page, replacementToken)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Ala Administrator' })).toBeVisible()
 })
 
 test('tworzenie, dodawanie i usuwanie przepisu, zmiana nazwy i usuwanie listy', async ({ page }, info) => {

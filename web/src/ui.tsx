@@ -119,11 +119,11 @@ export function CookidooRating({ rating, detailed = false }: {
   </span>
 }
 
-export function Confirmation({ trigger, title, description, action, onConfirm }: {
-  trigger: ReactNode; title: string; description: string; action: string; onConfirm: () => void
+export function Confirmation({ trigger, title, description, action, disabled, onConfirm }: {
+  trigger: ReactNode; title: string; description: string; action: string; disabled?: boolean; onConfirm: () => void
 }) {
   return <AlertDialog.Root>
-    <AlertDialog.Trigger className="button secondary">{trigger}</AlertDialog.Trigger>
+    <AlertDialog.Trigger className="button secondary" disabled={disabled}>{trigger}</AlertDialog.Trigger>
     <AlertDialog.Portal>
       <AlertDialog.Backdrop className="backdrop" />
       <AlertDialog.Popup className="dialog">
