@@ -50,6 +50,10 @@ export interface IngredientGroup {
 export interface Ingredient {
   text: string; // "150 g miodu", whitespace collapsed
   note: string | null; // recipe-ingredient__description, e.g. "wielokwiatowego"
+  /** Cookidoo's 48x48 ingredient picture (img.recipe-ingredient__image src), e.g.
+   * "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/82". Shown from the CDN, not copied
+   * into the data repo. Files captured before this field existed lack it: readers treat a missing value as null. */
+  icon: string | null;
 }
 
 export interface StepGroup {
