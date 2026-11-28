@@ -4,6 +4,19 @@ export function normalize(value: string) {
   return value.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
 }
 
+export type DifficultyLevel = 'easy' | 'medium' | 'advanced'
+
+const difficultyLevels = new Map<string, DifficultyLevel>([
+  ['latwy', 'easy'], ['latwe', 'easy'], ['easy', 'easy'], ['einfach', 'easy'],
+  ['sredni', 'medium'], ['srednie', 'medium'], ['medium', 'medium'], ['mittel', 'medium'],
+  ['zaawansowany', 'advanced'], ['zaawansowane', 'advanced'], ['trudny', 'advanced'],
+  ['advanced', 'advanced'], ['difficult', 'advanced'], ['aufwendig', 'advanced'],
+])
+
+export function difficultyLevel(label: string | null): DifficultyLevel | null {
+  return difficultyLevels.get(normalize((label ?? '').trim())) ?? null
+}
+
 const searchText = new WeakMap<Recipe, string>()
 
 export function recipeSearch(query: string) {
