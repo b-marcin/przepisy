@@ -16,14 +16,8 @@ export interface LibrarySource {
 
 export class RateLimitError extends Error {
   constructor(readonly until: number) {
-    super(rateLimitLabel(until))
+    super('GitHub rate limit')
   }
-}
-
-export function rateLimitLabel(until: number) {
-  return 'Dostęp będzie wznowiony o ' + new Intl.DateTimeFormat('pl-PL', {
-    hour: '2-digit', minute: '2-digit',
-  }).format(until)
 }
 
 function numericHeader(headers: Headers, name: string) {
