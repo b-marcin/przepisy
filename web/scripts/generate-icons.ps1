@@ -1,15 +1,29 @@
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$folder = Join-Path $PSScriptRoot '../public'
-New-Item -ItemType Directory -Force $folder | Out-Null
-foreach ($size in 180, 192, 512) {
-  $name = if ($size -eq 180) { 'apple-touch-icon' } else { "pwa-$size" }
+# One drawing for the web app and the extension. Toolbar sizes zoom in and thicken the stroke so the book stays legible.
+$web = Join-Path $PSScriptRoot '../public'
+$extension = Join-Path $PSScriptRoot '../../extension/icons'
+$targets = @(
+  @{ Path = "$web/apple-touch-icon.png"; Size = 180; Zoom = 1; Stroke = 3.6 },
+  @{ Path = "$web/pwa-192.png"; Size = 192; Zoom = 1; Stroke = 3.6 },
+  @{ Path = "$web/pwa-512.png"; Size = 512; Zoom = 1; Stroke = 3.6 },
+  @{ Path = "$extension/128.png"; Size = 128; Zoom = 1.2; Stroke = 4.2 },
+  @{ Path = "$extension/48.png"; Size = 48; Zoom = 1.3; Stroke = 5 },
+  @{ Path = "$extension/32.png"; Size = 32; Zoom = 1.4; Stroke = 6 },
+  @{ Path = "$extension/16.png"; Size = 16; Zoom = 1.5; Stroke = 7.5 }
+)
+foreach ($target in $targets) {
+  $size = $target.Size
+  New-Item -ItemType Directory -Force (Split-Path $target.Path) | Out-Null
   $bitmap = [Drawing.Bitmap]::new($size, $size)
   $graphics = [Drawing.Graphics]::FromImage($bitmap)
   $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
   $graphics.Clear([Drawing.ColorTranslator]::FromHtml('#1C6549'))
   $graphics.ScaleTransform($size / 100, $size / 100)
-  $pen = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#FAFAF9'), 3.6)
+  $graphics.TranslateTransform(50, 52)
+  $graphics.ScaleTransform($target.Zoom, $target.Zoom)
+  $graphics.TranslateTransform(-50, -52)
+  $pen = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#FAFAF9'), $target.Stroke / $target.Zoom)
   $pen.StartCap = $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
   $pen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
   $book = [Drawing.Drawing2D.GraphicsPath]::new()
@@ -22,7 +36,7 @@ foreach ($size in 180, 192, 512) {
   $book.CloseFigure()
   $graphics.DrawPath($pen, $book)
   $graphics.DrawLine($pen, 50, 35, 50, 69)
-  $bitmap.Save((Join-Path $folder "$name.png"), [Drawing.Imaging.ImageFormat]::Png)
+  $bitmap.Save($target.Path, [Drawing.Imaging.ImageFormat]::Png)
   $book.Dispose()
   $pen.Dispose()
   $graphics.Dispose()
