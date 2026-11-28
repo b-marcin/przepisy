@@ -237,6 +237,8 @@ test('błąd dostępu i ponowna konfiguracja', async ({ page }, info) => {
   await expect(page.getByRole('heading', { name: 'Brak dostępu do biblioteki' })).toBeVisible()
   await picture(page, info, 'auth-error')
   await page.getByRole('button', { name: 'Brak dostępu. Otwórz ustawienia' }).click()
+  await page.getByRole('button', { name: 'Zmień token' }).click()
+  await page.getByLabel('Token dostępu').fill('another-invalid-test-token')
   await page.getByRole('button', { name: 'Połącz', exact: true }).click()
   await expect(page.getByRole('alert')).toHaveText('GitHub odrzucił token.')
 })

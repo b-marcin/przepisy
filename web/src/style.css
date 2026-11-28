@@ -157,13 +157,26 @@ a.recipe-card:hover { border-color: var(--accent-border); @apply shadow-sm; }
 .settings-heading { margin-bottom: 1.25rem; }
 .settings-panel { @apply rounded-2xl border border-border bg-surface; padding: clamp(1rem, 3vw, 1.5rem); margin-bottom: .875rem; }
 .settings-panel h2 { margin-bottom: 1rem; }
+.settings-row { display: flex; align-items: center; justify-content: space-between; gap: .75rem; }
+.settings-row .button { flex: none; }
+.settings-row > p { display: flex; align-items: center; gap: .5rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-row > p svg { flex: none; color: var(--accent); }
+.settings-row > p strong { color: var(--ink); }
+@media (width < 640px) {
+  .connected-row > p { font-size: .875rem; }
+  .connected-row strong { display: block; }
+}
 .setup-steps { list-style: decimal; padding-left: 1.2rem; font-size: .875rem; color: var(--muted); }
 .setup-steps li + li { margin-top: .4rem; }
 .setup-steps .text-link { min-height: 44px; }
 .setup-steps strong { color: var(--ink); font-weight: 600; }
 .connection-form { display: grid; gap: .875rem; margin-top: 1.25rem; }
-.connection-form label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 600; }
-.connection-form input, textarea { background: var(--page); border: 1px solid var(--line-strong); border-radius: .75rem; padding: .625rem .75rem; font-size: 1rem; font-weight: 400; min-height: 44px; width: 100%; }
+.connection-form label, .profile-unlock-form label { display: grid; gap: .35rem; font-size: .875rem; font-weight: 600; }
+.connection-form input, .profile-unlock-form input, textarea { background: var(--page); border: 1px solid var(--line-strong); border-radius: .75rem; padding: .625rem .75rem; font-size: 1rem; font-weight: 400; min-height: 44px; width: 100%; }
+.profile-unlock-form { margin-top: 1rem; }
+.profile-unlock-form input[aria-invalid="true"] { border-color: var(--warning); }
+.profile-unlock-form input[aria-invalid="true"]:focus-visible { outline-color: var(--warning); }
+.profile-unlock-error { margin-top: .5rem; font-size: .875rem; color: var(--warning); }
 .connection-action, .device-actions, .theme-options { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .connection-action span, .device-actions + p { font-size: .875rem; }
 .device-actions + p:not(:empty) { margin-top: .65rem; }
@@ -370,7 +383,7 @@ button.profile-chip:hover { border-color: var(--accent-border); background: var(
 .profile-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .625rem; }
 .profile-option { display: flex; align-items: center; gap: .75rem; width: 100%; min-height: 60px; text-align: left; padding: .625rem .75rem; border: 1px solid var(--line-strong); border-radius: .75rem; }
 .profile-option:hover, .profile-option[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); }
-.profile-option .profile-avatar { width: 2.25rem; height: 2.25rem; }
+.profile-option .profile-avatar, .device-profile-row .profile-avatar { width: 2.25rem; height: 2.25rem; }
 .profile-option-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .profile-option > svg { flex: none; color: var(--accent); }
 .profile-example { overflow: auto; font-size: .8125rem; background: var(--soft); border-radius: .75rem; padding: .75rem; margin-block: .75rem; }
