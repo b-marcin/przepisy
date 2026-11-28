@@ -94,6 +94,14 @@ export interface UserData {
   updatedAt: string; // ISO 8601
 }
 
+/** categories.json at the data repo root. Written only by the extension. Cookidoo recipe pages don't show categories,
+ * so the extension asks Cookidoo's Algolia search for each recipe's `categories.id` facet (see shared/categories.ts). */
+export interface CategoriesFile {
+  schema: 1;
+  /** Category ids per recipe. [] means looked up and none found. A recipe missing from the map has not been looked up yet. */
+  recipes: Record<string, string[]>;
+}
+
 export type ProfileId = string & { readonly __brand: "ProfileId" };
 export type ListId = string & { readonly __brand: "ListId" };
 

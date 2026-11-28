@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "recipes": {
+    "r111569": ["VrkNavCategory-RPF-013"],
+    "r900001": ["VrkNavCategory-RPF-003", "VrkNavCategory-RPF-004"],
+    "r900002": ["VrkNavCategory-RPF-014"]
+  }
+}
