@@ -6,12 +6,12 @@ import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } fr
 import { createRoot } from 'react-dom/client'
 import { Library } from './library'
 import type { ProfileId } from '../../shared/recipe'
-import { deviceProfile, LibraryStore } from './library-store'
+import { deviceProfile, LibraryStore, listsFor } from './library-store'
 import { RecipePage } from './recipe-page'
 import { readLocal } from './recipe-parts'
-import { libraryHref, settingsHref, useRoute } from './router'
+import { libraryHref, listRouteHref, routeKey, settingsHref, useRoute, useRouteScroll, type ListRoute } from './router'
 import { ListsPage, ListPage } from './lists'
-import { isProfileId } from './profiles'
+import { favoriteListId, isProfileId } from './profiles'
 import { Settings, type Connection, type Theme } from './settings'
 import { GitHubSource } from './source'
 import { Header, StandIn } from './ui'
@@ -44,9 +44,10 @@ function App() {
   const store = useMemo(() => library && new LibraryStore(library.source, library.key + ':profiles:' + (profile ?? ''),
     undefined, profile), [library, profile])
   const state = useSyncExternalStore(store?.subscribe ?? noSubscription, store?.getState ?? noState)
-  const route = useRoute()
-  const routeKey = route.kind === 'cook' || route.kind === 'recipe' ? route.kind + route.id
-    : route.kind === 'list' ? route.kind + route.profile + '/' + route.id : route.kind
+  const { route, origin } = useRoute()
+  const key = routeKey(route)
+  const needsSetup = !store || (state?.catalogue && !deviceProfile(state))
+  useRouteScroll(route, !!state?.catalogue && !needsSetup && (route.kind !== 'library' || state.status.kind !== 'authError'))
 
   function pick(id: ProfileId | null) {
     if (id) localStorage.setItem(profileKey, JSON.stringify(id))
@@ -62,11 +63,7 @@ function App() {
       tag.content = (theme === 'system' ? index === 1 : theme === 'dark') ? '#0c0a09' : '#fafaf9'
     })
   }, [theme])
-  useEffect(() => {
-    window.scrollTo(0, 0)
-  }, [routeKey])
-
-  if (route.kind === 'settings' || !store || (state?.catalogue && !deviceProfile(state))) return <Settings connection={connection} theme={theme} store={store}
+  if (route.kind === 'settings' || !store || needsSetup) return <Settings connection={connection} theme={theme} store={store}
     onProfile={(id) => { store?.view(null); pick(id); location.hash = libraryHref }}
     onTheme={(value) => { localStorage.setItem(themeKey, JSON.stringify(value)); setTheme(value) }}
     onConnect={(next) => {
@@ -78,20 +75,27 @@ function App() {
     }} />
   if (route.kind === 'library') return <Library store={store} />
   if (route.kind === 'lists') return <ListsPage store={store} />
-  if (route.kind === 'list') return <ListPage key={routeKey} store={store} profileId={route.profile} id={route.id} />
-  return <RecipeRoute key={routeKey + (profile ?? '')} route={route} store={store} />
+  if (route.kind === 'list') return <ListPage key={key} store={store} profileId={route.profile} id={route.id} />
+  return <RecipeRoute key={key + ':' + (profile ?? '')} route={route} store={store} origin={origin} />
 }
 
-function RecipeRoute({ route, store }: { route: Exclude<ReturnType<typeof useRoute>, { kind: 'settings' | 'library' | 'lists' | 'list' }>; store: LibraryStore }) {
+function RecipeRoute({ route, store, origin }: {
+  route: Exclude<ReturnType<typeof useRoute>['route'], { kind: 'settings' } | ListRoute>; store: LibraryStore; origin: ListRoute | null
+}) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
+  const href = origin && listRouteHref(origin)
+  const label = origin?.kind === 'library' ? 'Biblioteka'
+    : origin?.kind === 'list' ? (origin.id === favoriteListId ? 'Ulubione'
+      : listsFor(state, origin.profile).find(({ id }) => id === origin.id)?.title) ?? 'Listy' : 'Listy'
+  const back = href ? { href, label } : undefined
   const recipe = route.kind !== 'missing' ? state.catalogue?.recipes.find(({ id }) => id === route.id) : undefined
   if (recipe && route.kind === 'cook') return <Suspense fallback={<main className="shell library-page"><RecipeLoading /></main>}>
     <Cooking recipe={recipe} store={store} index={route.step} />
   </Suspense>
-  if (recipe) return <RecipePage recipe={recipe} store={store} />
+  if (recipe) return <RecipePage recipe={recipe} store={store} back={back} />
   const loading = route.kind !== 'missing' && !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const auth = state.status.kind === 'authError'
-  return <><Header store={store} /><main className="shell library-page">
+  return <><Header store={store} back={back} /><main className="shell library-page">
     {loading ? <RecipeLoading />
       : <StandIn title={auth ? 'Brak dostępu do przepisu' : state.status.kind === 'offline' ? 'Przepis jest niedostępny offline' : 'Nie znaleziono przepisu'} icon={<BookOpen size={25} />}>
         <a href={auth ? settingsHref : libraryHref} className="button secondary">{auth ? 'Otwórz ustawienia' : 'Wróć do biblioteki'}</a>

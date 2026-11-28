@@ -8,7 +8,7 @@ import { canEdit, LibraryStore, pendingUser, userFor, viewingProfile } from './l
 import { RecipeLists } from './lists'
 import { Ingredients, StepContent, useChecklist } from './recipe-parts'
 import { cookHref } from './router'
-import { CookidooRating, Header, RecipePhoto } from './ui'
+import { CookidooRating, Header, RecipePhoto, type BackLink } from './ui'
 
 const ratings: NonNullable<UserData['rating']>[] = [1, 2, 3, 4, 5]
 
@@ -58,7 +58,7 @@ function Equipment({ recipe }: { recipe: Recipe }) {
   </section>
 }
 
-export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibraryStore }) {
+export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: LibraryStore; back?: BackLink }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const user = userFor(state, recipe.id)
   const editable = canEdit(state)
@@ -67,7 +67,7 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
   const image = recipe.image ? state.catalogue?.images[recipe.image.path] : undefined
   let stepNumber = 0
   return <>
-    <Header store={store} />
+    <Header store={store} back={back} />
     <main className="shell recipe-page">
       <div className={'recipe-hero' + (image ? ' has-photo' : '')}>
         {image && <RecipePhoto recipe={recipe} blob={image} className="hero-photo" eager />}
