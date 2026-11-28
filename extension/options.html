@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ustawienia · Przepisy</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body class="options">
+  <header class="masthead">
+    <img src="icons/32.png" width="28" height="28" alt="">
+    <span>Przepisy</span>
+  </header>
+  <main class="settings-page">
+    <h1>Ustawienia biblioteki</h1>
+    <p>Połącz rozszerzenie z prywatnym repozytorium, w którym zapisujesz przepisy.</p>
+    <form class="settings-card" id="settings">
+      <div class="field">
+        <label for="token">Token GitHub</label>
+        <input id="token" name="token" type="password" autocomplete="off" spellcheck="false" autocapitalize="none" aria-describedby="token-help">
+        <small id="token-help">Token jest przechowywany na tym urządzeniu.</small>
+      </div>
+      <div class="field">
+        <label for="repo">Repozytorium</label>
+        <input id="repo" name="repo" type="text" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+      </div>
+      <div class="field">
+        <label for="appUrl">Adres aplikacji</label>
+        <input id="appUrl" name="appUrl" type="url" autocomplete="off" spellcheck="false" autocapitalize="none" required>
+      </div>
+      <div class="settings-actions">
+        <button class="button" type="submit">Zapisz ustawienia</button>
+        <button class="button secondary" type="button" id="check">Sprawdź połączenie</button>
+        <p class="form-status" id="form-status" role="status"></p>
+      </div>
+    </form>
+    <section class="token-guide" aria-labelledby="token-heading">
+      <h2 id="token-heading">Jak utworzyć token</h2>
+      <ol>
+        <li><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">Utwórz token z zakresem uprawnień (fine-grained)</a> w GitHub.</li>
+        <li>W <span lang="en">Repository access</span> wybierz tylko prywatne repozytorium biblioteki.</li>
+        <li>Ustaw <span lang="en">Contents</span> na <span lang="en">Read and write</span>. Skopiuj token i wklej go powyżej.</li>
+      </ol>
+    </section>
+  </main>
+  <script type="module" src="options.js"></script>
+</body>
+</html>
