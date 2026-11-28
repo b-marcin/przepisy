@@ -23,7 +23,9 @@ describe('GitHubSource', () => {
       { type: 'blob', path: 'README.md', sha: 'e' },
     ] }))
     vi.stubGlobal('fetch', fetch)
-    expect(await source.snapshot()).toEqual({ 'recipes/r1.json': 'a', 'images/r1.avif': 'b', 'profiles/ala/user/r1.json': 'c', 'profiles.json': 'profiles' })
+    expect(await source.snapshot()).toEqual({ files: {
+      'recipes/r1.json': 'a', 'images/r1.avif': 'b', 'profiles/ala/user/r1.json': 'c', 'profiles.json': 'profiles',
+    } })
     expect(fetch).toHaveBeenCalledExactlyOnceWith(root + '/git/trees/HEAD?recursive=1',
       expect.objectContaining({ headers: new Headers({ Authorization: 'Bearer token', Accept: 'application/vnd.github+json' }) }))
   })
@@ -85,28 +87,24 @@ it('traktuje brak pliku jako udane usunięcie', async () => {
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
-it('throttles tree polls and reuses the persisted tree on 304', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] })
-  try {
-    const first = new GitHubSource('token', 'owner', 'recipes')
-    const tree = [{ type: 'blob', path: 'recipes/r1.json', sha: 'a' }]
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"tree"' } }))
-      .mockResolvedValueOnce(new Response(null, { status: 304 }))
-      .mockResolvedValueOnce(new Response(null, { status: 304 }))
-    vi.stubGlobal('fetch', fetch)
-    const files = await first.snapshot()
-    expect(await first.snapshot()).toBe(files)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    vi.setSystemTime(Date.now() + 30_000)
-    expect(await first.snapshot()).toBe(files)
-    expect(fetch.mock.calls[1][1].headers.get('if-none-match')).toBe('"tree"')
-    const reopened = new GitHubSource('token', 'owner', 'recipes')
-    expect(await reopened.snapshot(first.treeSnapshot)).toEqual(files)
-    expect(fetch.mock.calls[2][1].headers.get('if-none-match')).toBe('"tree"')
-  } finally {
-    vi.useRealTimers()
-  }
+it('uses the supplied tree and ETag on a 304', async () => {
+  const tree = [{ type: 'blob', path: 'recipes/r1.json', sha: 'a' }]
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"tree"' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    .mockResolvedValueOnce(Response.json({ tree: [] }))
+  vi.stubGlobal('fetch', fetch)
+  const previous = await source.snapshot()
+  expect(previous).toEqual({ files: { 'recipes/r1.json': 'a' }, etag: '"tree"' })
+  expect(await source.snapshot(previous)).toBe(previous)
+  expect(fetch.mock.calls[1][1].headers.get('if-none-match')).toBe('"tree"')
+  expect(await source.snapshot()).toEqual({ files: {} })
+  expect(fetch.mock.calls[2][1].headers.has('if-none-match')).toBe(false)
+})
+
+it('rejects a 304 on a non-tree REST request', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 304 })))
+  await expect(source.delete('profiles/ala/lists/aaaaaaaaaa.json', 'old')).rejects.toMatchObject({ status: 304 })
 })
 
 it('falls back to REST for the session when GraphQL access is denied', async () => {
@@ -120,6 +118,22 @@ it('falls back to REST for the session when GraphQL access is denied', async () 
   expect(await source.readTexts(['next'])).toEqual(new Map([['next', 'other']]))
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
     'https://api.github.com/graphql', root + '/git/blobs/first', root + '/git/blobs/next',
+  ])
+})
+
+it('reads missing GraphQL results via REST and still tries GraphQL on the next read', async () => {
+  const source = new GitHubSource('token', 'owner', 'recipes')
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response({ data: { repository: {
+      b0: { oid: 'first', text: 'text' }, b1: { oid: 'missing', text: null },
+    } } }))
+    .mockResolvedValueOnce(response({ content: 'b3RoZXI=' }))
+    .mockResolvedValueOnce(response({ data: { repository: { b0: { oid: 'next', text: 'next' } } } }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await source.readTexts(['first', 'missing'])).toEqual(new Map([['first', 'text'], ['missing', 'other']]))
+  expect(await source.readTexts(['next'])).toEqual(new Map([['next', 'next']]))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    'https://api.github.com/graphql', root + '/git/blobs/missing', 'https://api.github.com/graphql',
   ])
 })
 
@@ -139,7 +153,7 @@ it.each([
     await expect(request).rejects.toBeInstanceOf(RateLimitError)
     await expect(request).rejects.toMatchObject({ until: now + 15_000 })
     expect(fetch).toHaveBeenCalledTimes(1)
-    expect(source.photosPausedUntil).toBe(0)
+    expect(source.restBudget).toBeUndefined()
   } finally {
     vi.useRealTimers()
   }

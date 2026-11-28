@@ -1,5 +1,7 @@
-import { clear, createStore, delMany, get, getMany, keys, set, setMany } from 'idb-keyval'
+import { clear, delMany, get, getMany, keys, set, setMany } from 'idb-keyval'
 import type { ListId, Profile, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
+import { blobKey, database } from './library-cache'
+import { PhotoLoader } from './photo-loader'
 import { isAuthError, RateLimitError, type LibrarySource, type Snapshot, type TreeSnapshot, type Write } from './source'
 
 import { isListId, isRecipeId, listPath, listTitle, newListId, parseList, parseProfiles, profileFile, userPath } from './profiles'
@@ -36,11 +38,9 @@ interface StoredLibrary {
   outbox: Map<string, Write>
 }
 
-const database = createStore('przepisy', 'library')
-const blobKey = (sha: string) => 'blob:' + sha
-const photoLimit = 6
-const imageBatchMs = 50
+const treePollIntervalMs = 30_000
 const retryDelayMs = 3_000
+const recipeFile = /^recipes\/[^/]+\.json$/
 
 type JsonFile = { sha: string; parse: (text: string) => unknown }
 const parsedOrNull = <T,>(parse: (input: unknown) => T) => (text: string) => {
@@ -103,14 +103,10 @@ export class LibraryStore {
   private stopped = false
   private offlineSince?: number
   private tree?: TreeSnapshot
+  private lastTreePoll = -Infinity
   private limitedUntil?: number
   private retryTimer?: ReturnType<typeof setTimeout>
-  private readonly photoInterests = new Set<{ image: RecipeImage }>()
-  private readonly photoReads = new Map<string, Promise<void>>()
-  private readonly failedPhotos = new Set<string>()
-  private photoBatch = new Map<string, Blob>()
-  private photoBatchTimer?: ReturnType<typeof setTimeout>
-  private photoWakeTimer?: ReturnType<typeof setTimeout>
+  private readonly photos: PhotoLoader
 
   constructor(
     private readonly source: Promise<LibrarySource>,
@@ -119,6 +115,16 @@ export class LibraryStore {
     deviceId: ProfileId | null = null,
   ) {
     this.state = { catalogue: null, deviceId, previewId: null, outbox: new Map(), status: { kind: 'idle' } }
+    this.photos = new PhotoLoader({
+      source,
+      canFetch: () => this.running() && !this.active && this.limitedUntil === undefined && this.online(),
+      catalogue: () => this.paused || this.stopped ? null : this.state.catalogue,
+      onRateLimit: (error) => this.failed(error),
+      publish: (images) => {
+        const { catalogue } = this.state
+        if (catalogue) this.publish({ catalogue: { ...catalogue, images: { ...catalogue.images, ...images } } })
+      },
+    })
   }
 
   getState = () => this.state
@@ -134,38 +140,33 @@ export class LibraryStore {
   }
 
   private async readJson(files: JsonFile[], allowFetch: boolean) {
-    const keys = files.map(({ sha }) => blobKey(sha))
-    const values = await getMany<unknown>(keys, database)
-    const missing = new Map<string, JsonFile>()
-    files.forEach((file, index) => {
-      if (values[index] === undefined) missing.set(file.sha, file)
-    })
+    const cached = await getMany<unknown>(files.map(({ sha }) => blobKey(sha)), database)
+    const values = new Map(files.map(({ sha }, index) => [sha, cached[index]]))
+    const missing = new Map(files.filter(({ sha }) => values.get(sha) === undefined).map(({ sha, parse }) => [sha, parse]))
     if (!missing.size) return values
     if (!allowFetch) throw new Error('Niekompletna pamięć podręczna.')
     const texts = await (await this.source).readTexts([...missing.keys()])
-    const fetched = new Map<string, unknown>()
-    for (const [sha, { parse }] of missing) {
+    const fetched = [...missing].map(([sha, parse]): [string, unknown] => {
       const text = texts.get(sha)
       if (text === undefined) throw new Error('Brak pliku ' + sha + '.')
-      fetched.set(sha, parse(text))
-    }
-    await setMany([...fetched].map(([sha, value]) => [blobKey(sha), value]), database)
-    return files.map(({ sha }, index) => values[index] === undefined ? fetched.get(sha) : values[index])
+      const value = parse(text)
+      values.set(sha, value)
+      return [blobKey(sha), value]
+    })
+    await setMany(fetched, database)
+    return values
   }
 
   private async readCatalogue(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
     const profileSha = snapshot[profileFile]
-    const recipeFiles = Object.entries(snapshot).filter(([path]) => /^recipes\/[^/]+\.json$/.test(path))
-    const recipeJson = recipeFiles.map(([, sha]) => ({ sha, parse: JSON.parse }))
-    let configuration = profileSha ? await get<ReturnType<typeof parseProfiles>>(blobKey(profileSha), database) : null
-    let recipes: Recipe[] | undefined
-    if (profileSha && configuration === undefined) {
-      const [profile, ...ordered] = await this.readJson([
-        { sha: profileSha, parse: parsedOrNull(parseProfiles) }, ...recipeJson,
-      ], allowFetch)
-      configuration = profile as ReturnType<typeof parseProfiles>
-      recipes = ordered as Recipe[]
-    }
+    const files = Object.entries(snapshot)
+    const recipeFiles = files.filter(([path]) => recipeFile.test(path))
+    const core = await this.readJson([
+      ...(profileSha ? [{ sha: profileSha, parse: parsedOrNull(parseProfiles) }] : []),
+      ...recipeFiles.map(([, sha]) => ({ sha, parse: JSON.parse })),
+    ], allowFetch)
+    const configuration = core.get(profileSha) as ReturnType<typeof parseProfiles>
+    const recipes = recipeFiles.map(([, sha]) => core.get(sha) as Recipe)
     const profiles = configuration?.profiles ?? null
     const own = profiles?.find(({ id }) => id === this.state.deviceId)
     const allowed = new Map((own?.role === 'admin' ? profiles ?? [] : own ? [own] : []).map(({ id }) => [
@@ -175,11 +176,8 @@ export class LibraryStore {
     const reads: (JsonFile & { use: (value: unknown) => void })[] = []
     const users = new Map<ProfileId, Record<string, UserData>>()
     const lists = new Map<ProfileId, RecipeList[]>()
-    for (const [path, sha] of Object.entries(snapshot)) {
-      if (path === profileFile || /^images\//.test(path)) scoped[path] = sha
-      if (/^recipes\/[^/]+\.json$/.test(path)) {
-        scoped[path] = sha
-      }
+    for (const [path, sha] of files) {
+      if (path === profileFile || path.startsWith('images/') || recipeFile.test(path)) scoped[path] = sha
       const match = /^(profiles\/[^/]+\/)(user|lists)\/([^/]+)\.json$/.exec(path)
       const profile = match && allowed.get(match[1])
       if (!match || !profile) continue
@@ -200,91 +198,13 @@ export class LibraryStore {
         } })
       }
     }
-    const newRecipes = recipes ? [] : recipeJson
-    const values = await this.readJson([...newRecipes, ...reads], allowFetch)
-    reads.forEach(({ use }, index) => use(values[index + newRecipes.length]))
-    return { snapshot: scoped, profiles, recipes: recipes ?? values.slice(0, newRecipes.length) as Recipe[], users, lists, images: {} }
+    const values = await this.readJson(reads, allowFetch)
+    reads.forEach(({ sha, use }) => use(values.get(sha)))
+    return { snapshot: scoped, profiles, recipes, users, lists, images: {} }
   }
 
-  private async readCachedImages(catalogue: Catalogue) {
-    const files = new Map<string, string[]>()
-    for (const { image } of catalogue.recipes) {
-      const sha = image && catalogue.snapshot[image.path]
-      if (!image || !sha) continue
-      const paths = files.get(sha) ?? []
-      paths.push(image.path)
-      files.set(sha, paths)
-    }
-    const previous = this.state.catalogue
-    const missing: [string, string[]][] = []
-    for (const [sha, paths] of files) {
-      const blob = paths.map((path) => previous?.snapshot[path] === sha ? previous.images[path] : undefined).find(Boolean)
-      if (blob) for (const path of paths) catalogue.images[path] = blob
-      else missing.push([sha, paths])
-    }
-    if (!missing.length) return
-    const blobs = await getMany<Blob>(missing.map(([sha]) => blobKey(sha)), database)
-    missing.forEach(([, paths], index) => {
-      const blob = blobs[index]
-      if (blob) for (const path of paths) catalogue.images[path] = blob
-    })
-  }
-
-  requestPhoto(image: RecipeImage) {
-    const interest = { image }
-    this.photoInterests.add(interest)
-    this.drainPhotos()
-    return () => { this.photoInterests.delete(interest) }
-  }
-
-  private drainPhotos() {
-    if (!this.photoInterests.size || this.paused || this.stopped || this.active || !this.online() || this.limitedUntil !== undefined) return
-    void this.source.then((source) => {
-      const { catalogue } = this.state
-      if (!catalogue || this.paused || this.stopped || this.active || !this.online() || this.limitedUntil !== undefined) return
-      for (const { image: { path, mime } } of this.photoInterests) {
-        if (this.photoReads.size >= photoLimit) break
-        const sha = catalogue.snapshot[path]
-        if (!sha || catalogue.images[path] || this.photoReads.has(sha) || this.photoBatch.has(sha) || this.failedPhotos.has(sha)) continue
-        const until = source.photosPausedUntil ?? 0
-        if (until > Date.now()) {
-          this.photoWakeTimer ??= setTimeout(() => {
-            this.photoWakeTimer = undefined
-            this.drainPhotos()
-          }, until - Date.now() + retryDelayMs)
-          break
-        }
-        const read = this.fetchPhoto(source, sha, mime)
-        this.photoReads.set(sha, read)
-      }
-    }, () => {})
-  }
-
-  private async fetchPhoto(source: LibrarySource, sha: string, mime: RecipeImage['mime']) {
-    try {
-      const blob = new Blob([await source.readBlob(sha)], { type: mime })
-      await set(blobKey(sha), blob, database)
-      this.photoBatch.set(sha, blob)
-      this.photoBatchTimer ??= setTimeout(() => {
-        this.photoBatchTimer = undefined
-        const { catalogue } = this.state
-        const batch = this.photoBatch
-        this.photoBatch = new Map()
-        if (!catalogue || this.paused || this.stopped) return
-        const images = { ...catalogue.images }
-        for (const { image } of catalogue.recipes) {
-          const blob = image && batch.get(catalogue.snapshot[image.path])
-          if (image && blob) images[image.path] = blob
-        }
-        this.publish({ catalogue: { ...catalogue, images } })
-      }, imageBatchMs)
-    } catch (error) {
-      if (error instanceof RateLimitError) this.failed(error)
-      else this.failedPhotos.add(sha)
-    } finally {
-      this.photoReads.delete(sha)
-      this.drainPhotos()
-    }
+  requestPhoto(image: RecipeImage): () => void {
+    return this.photos.request(image)
   }
 
   private hydrate() {
@@ -293,13 +213,10 @@ export class LibraryStore {
       if (!saved) return
       this.publish({ outbox: saved.outbox })
       this.tree = saved.tree
-      if (saved.snapshot) {
-        const catalogue = await this.readCatalogue(saved.snapshot, false).catch(() => null)
-        if (catalogue) {
-          await this.readCachedImages(catalogue)
-          this.publish({ catalogue })
-        }
-      }
+      const catalogue = saved.snapshot && await this.readCatalogue(saved.snapshot, false).catch(() => null)
+      if (!catalogue) return
+      await this.photos.readCachedImages(catalogue)
+      this.publish({ catalogue })
     })()
     return this.hydrated
   }
@@ -394,14 +311,18 @@ export class LibraryStore {
     }
   }
 
+  private running() {
+    return !this.paused && !this.stopped
+  }
+
   private scheduleRetry() {
     clearTimeout(this.retryTimer)
-    if (this.limitedUntil === undefined || this.paused || this.stopped) return
+    if (this.limitedUntil === undefined || !this.running()) return
     this.retryTimer = setTimeout(() => { void this.sync() }, Math.max(0, this.limitedUntil + retryDelayMs - Date.now()))
   }
 
   sync = (): Promise<boolean> => {
-    if (this.paused || this.stopped) return Promise.resolve(false)
+    if (!this.running()) return Promise.resolve(false)
     if (this.limitedUntil !== undefined) {
       if (Date.now() < this.limitedUntil + retryDelayMs) return Promise.resolve(false)
       this.limitedUntil = undefined
@@ -419,7 +340,7 @@ export class LibraryStore {
       return synced
     } finally {
       this.active = undefined
-      this.drainPhotos()
+      this.photos.drain()
     }
   }
 
@@ -430,10 +351,12 @@ export class LibraryStore {
       if (!this.online()) throw new TypeError('Offline')
       this.publish({ status: { kind: 'syncing' } })
       const source = await this.source
-      const snapshot = await source.snapshot(this.tree)
-      const catalogue = await this.readCatalogue(snapshot, true)
-      await this.readCachedImages(catalogue)
-      this.tree = source.treeSnapshot
+      if (!this.tree || Date.now() - this.lastTreePoll >= treePollIntervalMs) {
+        this.tree = await source.snapshot(this.tree)
+        this.lastTreePoll = Date.now()
+      }
+      const catalogue = await this.readCatalogue(this.tree.files, true)
+      await this.photos.readCachedImages(catalogue)
       this.publish({ catalogue })
       await this.persist()
       const profile = this.state.deviceId
@@ -443,15 +366,16 @@ export class LibraryStore {
         const [path, write] = first.value
         const current = this.state.catalogue ?? catalogue
         const updated: Catalogue = { ...current, snapshot: { ...current.snapshot } }
+        const files: Snapshot = { ...this.tree.files }
         if (write.kind === 'delete') {
           await source.delete(path, current.snapshot[path])
           delete updated.snapshot[path]
+          delete files[path]
           updated.lists = new Map(current.lists).set(profile,
             (current.lists.get(profile) ?? []).filter(({ id }) => listPath(profile, id) !== path))
         } else {
           const sha = await source.write(path, write.data, current.snapshot[path])
-          await set(blobKey(sha), write.data, database)
-          updated.snapshot[path] = sha
+          files[path] = updated.snapshot[path] = sha
           if (write.kind === 'user') {
             updated.users = new Map(current.users).set(profile, { ...current.users.get(profile), [write.data.id]: write.data })
           } else {
@@ -460,14 +384,15 @@ export class LibraryStore {
               [...(current.lists.get(profile) ?? []).filter(({ id }) => id !== data.id), data])
           }
         }
+        this.tree = { ...this.tree, files }
+        if (write.kind !== 'delete') await set(blobKey(files[path]), write.data, database)
         const outbox = new Map(this.state.outbox)
         if (outbox.get(path) === write) outbox.delete(path)
-        this.tree = source.treeSnapshot
         this.publish({ catalogue: updated, outbox })
         await this.persist()
       }
       if (this.limitedUntil !== undefined) return false
-      this.failedPhotos.clear()
+      this.photos.retryFailed()
       this.offlineSince = undefined
       this.publish({ status: { kind: 'synced', at: Date.now() } })
       return true
@@ -477,18 +402,19 @@ export class LibraryStore {
     }
   }
 
+  private stopFetching() {
+    clearTimeout(this.retryTimer)
+    this.photos.stop()
+  }
+
   async reset(preserveOutbox: boolean) {
     this.paused = true
+    this.stopFetching()
     try {
       await this.hydrate()
       await this.active
-      await Promise.all(this.photoReads.values())
+      await this.photos.settle()
       await this.persistence
-      clearTimeout(this.retryTimer)
-      clearTimeout(this.photoWakeTimer)
-      clearTimeout(this.photoBatchTimer)
-      this.photoWakeTimer = this.photoBatchTimer = undefined
-      this.photoBatch.clear()
       this.tree = undefined
       this.limitedUntil = undefined
       if (preserveOutbox) {
@@ -519,9 +445,7 @@ export class LibraryStore {
     document.addEventListener('visibilitychange', refreshOnVisible)
     return () => {
       this.stopped = true
-      clearTimeout(this.retryTimer)
-      clearTimeout(this.photoWakeTimer)
-      this.photoWakeTimer = undefined
+      this.stopFetching()
       window.removeEventListener('online', refresh)
       window.removeEventListener('offline', offline)
       document.removeEventListener('visibilitychange', refreshOnVisible)
