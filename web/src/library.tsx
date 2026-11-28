@@ -70,7 +70,9 @@ export function Library({ store }: { store: LibraryStore }) {
   const [favorite, setFavorite] = useState(false)
   const [time, setTime] = useState<string[]>([])
   const [difficulty, setDifficulty] = useState<DifficultyLevel[]>([])
+  const [difficultyOpen, setDifficultyOpen] = useState(false)
   const [tags, setTags] = useState<string[]>([])
+  const [tagsOpen, setTagsOpen] = useState(false)
   const [sort, setSort] = useState('recent')
   const recipes = state.catalogue?.recipes ?? noRecipes
   const difficultyCounts = useMemo(() => {
@@ -174,14 +176,17 @@ export function Library({ store }: { store: LibraryStore }) {
           </div>
           <div className="filter-row">
             <Toggle pressed={favorite} onPressedChange={setFavorite} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
-            {Object.values(difficultyCounts).some(Boolean) && <Popover.Root>
+            {Object.values(difficultyCounts).some(Boolean) && <Popover.Root open={difficultyOpen} onOpenChange={setDifficultyOpen}>
               <Popover.Trigger className="chip" data-filter-active={difficulty.length > 0 || undefined}>
                 <span className="tabular-nums">Trudność{difficulty.length > 0 && ' · ' + difficulty.length}</span>
                 <ChevronDown size={15} aria-hidden="true" />
               </Popover.Trigger>
               <Popover.Portal><Popover.Positioner align="start" sideOffset={6} className="floating">
                 <Popover.Popup className="popover difficulty-popover" aria-label="Filtr trudności">
-                  <ToggleGroup multiple orientation="vertical" value={difficulty} onValueChange={setDifficulty} aria-label="Trudność" className="difficulty-options">
+                  <ToggleGroup multiple orientation="vertical" value={difficulty} onValueChange={(value) => {
+                    setDifficulty(value)
+                    setDifficultyOpen(false)
+                  }} aria-label="Trudność" className="difficulty-options">
                     {difficulties.filter(({ level }) => difficultyCounts[level] > 0).map(({ level, label }) => (
                       <Toggle key={level} value={level} className="chip">
                         {label} <span className="tabular-nums">{difficultyCounts[level]}</span>
@@ -196,11 +201,14 @@ export function Library({ store }: { store: LibraryStore }) {
             </ToggleGroup>
             {rankedTags.length > 0 && <div className="filters" role="group" aria-label="Tagi">
               {rankedTags.slice(0, 2).map((tag) => <Toggle key={tag} pressed={tags.includes(tag)} onPressedChange={(pressed) => toggleTag(tag, pressed)} className="chip">{tag}</Toggle>)}
-              {rankedTags.length > 2 && <Popover.Root>
+              {rankedTags.length > 2 && <Popover.Root open={tagsOpen} onOpenChange={setTagsOpen}>
                 <Popover.Trigger className="chip" aria-label="Więcej tagów"><Plus size={15} aria-hidden="true" />Tagi{tags.some((tag) => rankedTags.indexOf(tag) >= 2) && ' · ' + tags.filter((tag) => rankedTags.indexOf(tag) >= 2).length}</Popover.Trigger>
                 <Popover.Portal><Popover.Positioner align="start" sideOffset={6} className="floating">
                   <Popover.Popup className="popover tag-popover">
-                    {rankedTags.slice(2).map((tag) => <Toggle key={tag} pressed={tags.includes(tag)} onPressedChange={(pressed) => toggleTag(tag, pressed)} className="chip">{tag}</Toggle>)}
+                    {rankedTags.slice(2).map((tag) => <Toggle key={tag} pressed={tags.includes(tag)} onPressedChange={(pressed) => {
+                      toggleTag(tag, pressed)
+                      setTagsOpen(false)
+                    }} className="chip">{tag}</Toggle>)}
                   </Popover.Popup>
                 </Popover.Positioner></Popover.Portal>
               </Popover.Root>}
