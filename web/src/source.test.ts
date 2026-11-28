@@ -1,0 +1,62 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { RecipeId, UserData } from '../../shared/recipe'
+import { GitHubSource } from './source'
+
+const source = new GitHubSource('token', 'owner', 'recipes')
+const root = 'https://api.github.com/repos/owner/recipes'
+const data: UserData = {
+  schema: 1, id: 'r1' as RecipeId, note: 'Więcej mąki', favorite: true, rating: 4, cookedOn: [], updatedAt: '',
+}
+const response = (value: unknown, status = 200) => Response.json(value, { status })
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('GitHubSource', () => {
+  it('pobiera trzy katalogi w jednym żądaniu i pomija pozostałe pliki', async () => {
+    const fetch = vi.fn().mockResolvedValue(response({ tree: [
+      { type: 'blob', path: 'recipes/r1.json', sha: 'a' },
+      { type: 'blob', path: 'images/r1.avif', sha: 'b' },
+      { type: 'blob', path: 'user/r1.json', sha: 'c' },
+      { type: 'tree', path: 'recipes', sha: 'd' },
+      { type: 'blob', path: 'README.md', sha: 'e' },
+    ] }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.snapshot()).toEqual({ 'recipes/r1.json': 'a', 'images/r1.avif': 'b', 'user/r1.json': 'c' })
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(root + '/git/trees/HEAD?recursive=1',
+      expect.objectContaining({ headers: new Headers({ Authorization: 'Bearer token', Accept: 'application/vnd.github+json' }) }))
+  })
+
+  it('dekoduje dane Base64 z podziałem na wiersze', async () => {
+    const fetch = vi.fn().mockResolvedValue(response({ content: 'AP8A\nAQ==' }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.readBlob('abc')).toEqual(Uint8Array.of(0, 255, 0, 1))
+    expect(fetch.mock.calls[0][0]).toBe(root + '/git/blobs/abc')
+  })
+
+  it.each([409, 422])('po konflikcie %i odczytuje SHA i ponawia zapis UTF-8 raz', async (status) => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({}, status))
+      .mockResolvedValueOnce(response({ sha: 'latest' }))
+      .mockResolvedValueOnce(response({ content: { sha: 'saved' } }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.writeUserData(data, 'old')).toBe('saved')
+    const calls = fetch.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])
+    expect(calls).toEqual(['PUT', 'GET', 'PUT'].map((method) => [root + '/contents/user/r1.json', method]))
+    const first = JSON.parse(fetch.mock.calls[0][1].body)
+    const last = JSON.parse(fetch.mock.calls[2][1].body)
+    expect(first.sha).toBe('old')
+    expect(last.sha).toBe('latest')
+    expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(last.content), (character) => character.charCodeAt(0))))).toEqual(data)
+  })
+
+  it('tworzy plik, gdy zniknął między zapisem a ponownym odczytem', async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(response({}, 409))
+      .mockResolvedValueOnce(response({}, 404))
+      .mockResolvedValueOnce(response({ content: { sha: 'new' } }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.writeUserData(data, 'old')).toBe('new')
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).not.toHaveProperty('sha')
+  })
+})
+

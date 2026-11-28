@@ -1,0 +1,131 @@
+import { Toggle } from '@base-ui/react/toggle'
+import { ToggleGroup } from '@base-ui/react/toggle-group'
+import { ChefHat, Clock3, ExternalLink, Gauge, Heart, Star, Timer, Users } from 'lucide-react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import type { Recipe, UserData } from '../../shared/recipe'
+import { minutesLabel } from './food'
+import { LibraryStore, userFor } from './library-store'
+import { Ingredients, StepContent, useChecklist } from './recipe-parts'
+import { cookHref } from './router'
+import { Header, RecipePhoto } from './ui'
+
+const ratings: NonNullable<UserData['rating']>[] = [1, 2, 3, 4, 5]
+
+function Note({ id, note, store }: { id: Recipe['id']; note: string; store: LibraryStore }) {
+  const [draft, setDraft] = useState<string>()
+  const pending = useRef<{ value: string; timeout: number } | null>(null)
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  function save() {
+    const edit = pending.current
+    if (!edit) return
+    window.clearTimeout(edit.timeout)
+    pending.current = null
+    void store.edit(id, { note: edit.value })
+  }
+  useEffect(() => {
+    const flush = () => {
+      const edit = pending.current
+      if (!edit) return
+      window.clearTimeout(edit.timeout)
+      pending.current = null
+      void store.edit(id, { note: edit.value })
+    }
+    window.addEventListener('pagehide', flush)
+    return () => { window.removeEventListener('pagehide', flush); flush() }
+  }, [id, store])
+  const value = draft ?? note
+  const status = value !== note && !state.outbox.has(id) ? 'Zapisywanie…'
+    : state.outbox.has(id) ? 'Zapisano na urządzeniu, wyślę po połączeniu' : 'Zapisano'
+  return <section className="recipe-section">
+    <div className="section-heading"><h2><label htmlFor="note">Moja notatka</label></h2><span className="muted note-status" role="status">{status}</span></div>
+    <textarea id="note" rows={4} placeholder="Zapisz własne uwagi do przepisu…" value={value}
+      onBlur={save} onChange={(event) => {
+        const value = event.target.value
+        setDraft(value)
+        window.clearTimeout(pending.current?.timeout)
+        pending.current = { value, timeout: window.setTimeout(save, 650) }
+      }} />
+  </section>
+}
+
+function Equipment({ recipe }: { recipe: Recipe }) {
+  const items = [
+    ['Przybory', recipe.utensils],
+    ['Urządzenia', [...recipe.devices, ...recipe.appliances]],
+  ] as const
+  return <>{items.map(([title, list]) => list.length > 0 && <section className="recipe-section" key={title}>
+    <h2>{title}</h2><ul className="plain-list" lang={recipe.lang}>{list.map((item, index) => <li key={index}>{item}</li>)}</ul>
+  </section>)}</>
+}
+
+export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibraryStore }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const user = userFor(state, recipe.id)
+  const checklist = useChecklist(recipe.id)
+  const image = recipe.image ? state.catalogue?.images[recipe.image.path] : undefined
+  let stepNumber = 0
+  return <>
+    <Header />
+    <main className="shell recipe-page">
+      <div className={'recipe-hero' + (image ? ' has-photo' : '')}>
+        {image && <RecipePhoto recipe={recipe} blob={image} className="hero-photo" eager />}
+        <div className="hero-info">
+          <h1 className="recipe-title" lang={recipe.lang}>{recipe.title}</h1>
+          <ul className="recipe-facts tabular-nums">
+            {recipe.times.prepMin !== null && <li><Timer size={18} aria-hidden="true" /> Przygotowanie {minutesLabel(recipe.times.prepMin)}</li>}
+            {recipe.times.totalMin !== null && <li><Clock3 size={18} aria-hidden="true" /> Razem {minutesLabel(recipe.times.totalMin)}</li>}
+            {recipe.servings && <li lang={recipe.lang}><Users size={18} aria-hidden="true" /> {recipe.servings.amount} {recipe.servings.unit}</li>}
+            {recipe.difficulty && <li lang={recipe.lang}><Gauge size={18} aria-hidden="true" /> {recipe.difficulty}</li>}
+          </ul>
+          <div className="personal-actions">
+            <Toggle className="button secondary icon-button favorite-toggle" pressed={user.favorite} aria-label="Ulubiony"
+              onPressedChange={(favorite) => void store.edit(recipe.id, { favorite })}><Heart size={20} /></Toggle>
+            <ToggleGroup className="stars" value={user.rating ? [String(user.rating)] : []} aria-label="Moja ocena"
+              onValueChange={([value]) => void store.edit(recipe.id, { rating: ratings.find((rating) => String(rating) === value) ?? null })}>
+              {ratings.map((rating) => <Toggle key={rating} className="button quiet icon-button" value={String(rating)} aria-label={rating + ' / 5 gwiazdek'}>
+                <Star size={20} fill={rating <= (user.rating ?? 0) ? 'currentColor' : 'none'} />
+              </Toggle>)}
+            </ToggleGroup>
+          </div>
+          <div className="hero-actions">
+            <a className="button primary desktop-cook" href={cookHref(recipe.id)}><ChefHat size={19} aria-hidden="true" /> Gotuj</a>
+            <a className="button quiet original-link" href={recipe.source.url} target="_blank" rel="noreferrer">Oryginał w Cookidoo <ExternalLink size={15} aria-hidden="true" /></a>
+          </div>
+        </div>
+      </div>
+
+      <div className="recipe-columns">
+        <div className="recipe-column">
+          <section className="recipe-section ingredients-section">
+            <h2>Składniki</h2>
+            <Ingredients recipe={recipe} checklist={checklist} />
+          </section>
+          <aside className="recipe-extras">
+            <Equipment recipe={recipe} />
+            {recipe.nutrition && <section className="recipe-section">
+              <h2>Wartości odżywcze</h2>
+              <table className="nutrition tabular-nums" lang={recipe.lang}>
+                {recipe.nutrition.per && <caption>{recipe.nutrition.per}</caption>}
+                <tbody>{recipe.nutrition.items.map(({ name, value }, index) => <tr key={index}><th scope="row">{name}</th><td>{value}</td></tr>)}</tbody>
+              </table>
+            </section>}
+          </aside>
+        </div>
+        <div className="recipe-column">
+          <section className="recipe-section directions">
+            <h2>Przygotowanie</h2>
+            {recipe.stepGroups.map(({ title, steps }, group) => <div key={group} className="step-group" lang={recipe.lang}>
+              {title && <h3>{title}</h3>}
+              <ol start={stepNumber + 1}>{steps.map((step, index) => <li key={index}><span className="step-number tabular-nums" aria-hidden="true">{++stepNumber}</span><p><StepContent step={step} /></p></li>)}</ol>
+            </div>)}
+          </section>
+          <div className="recipe-follow-up">
+            {recipe.tips.length > 0 && <section className="recipe-section"><h2>Wskazówki</h2><ul className="plain-list" lang={recipe.lang}>{recipe.tips.map((tip, index) => <li key={index}>{tip}</li>)}</ul></section>}
+            <Note id={recipe.id} note={user.note} store={store} />
+          </div>
+        </div>
+      </div>
+    </main>
+    <div className="recipe-dock"><a className="button primary" href={cookHref(recipe.id)}><ChefHat size={19} aria-hidden="true" /> Gotuj</a></div>
+  </>
+}
