@@ -1,0 +1,11 @@
+{
+  "name": "przepisy-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "devDependencies": {
+    "linkedom": "^0.18.15"
+  }
+}

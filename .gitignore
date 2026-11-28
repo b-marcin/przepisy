@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dev-dist/
+out/
+test-results/
+playwright-report/
+# Cookidoo content is copyrighted: keep real captures local only.
+fixtures/cookidoo/
+fixtures/data/images/
+fixtures/data/recipes/r111569.json
+prompt.md
+codex-*.md
+codex-*.log
+pid.txt
+done.txt
+receipt-*.json
+.grok/

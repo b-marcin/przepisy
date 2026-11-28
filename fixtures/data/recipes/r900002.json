@@ -1,0 +1,117 @@
+{
+  "schema": 1,
+  "id": "r900002",
+  "source": {
+    "site": "cookidoo",
+    "url": "https://cookidoo.pl/recipes/recipe/pl/r900002",
+    "capturedAt": "2026-11-20T12:00:00.000Z"
+  },
+  "lang": "pl",
+  "title": "Bardzo długa nazwa przepisu na domowy chleb żytni na zakwasie z ziarnami słonecznika i dyni pieczony w garnku",
+  "image": null,
+  "rating": null,
+  "times": {
+    "prepMin": 30,
+    "totalMin": 1440
+  },
+  "servings": {
+    "amount": 1,
+    "unit": "bochenek"
+  },
+  "difficulty": "średni",
+  "devices": [
+    "TM7",
+    "TM6"
+  ],
+  "appliances": [
+    "piekarnik"
+  ],
+  "utensils": [],
+  "ingredientGroups": [
+    {
+      "title": null,
+      "items": [
+        {
+          "text": "500 g mąki żytniej typ 2000",
+          "note": null
+        },
+        {
+          "text": "150 g zakwasu żytniego",
+          "note": "aktywnego"
+        },
+        {
+          "text": "450 g wody",
+          "note": "letniej"
+        },
+        {
+          "text": "12 g soli",
+          "note": null
+        },
+        {
+          "text": "50 g słonecznika",
+          "note": null
+        },
+        {
+          "text": "50 g pestek dyni",
+          "note": null
+        }
+      ]
+    }
+  ],
+  "stepGroups": [
+    {
+      "title": null,
+      "steps": [
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Wszystkie składniki umieścić w naczyniu i wyrobić "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "Ciasto /4 min",
+                "durationSec": 240,
+                "temperature": null,
+                "speed": null,
+                "reverse": false,
+                "mode": "dough",
+                "glyphs": [
+                  "e001"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": "."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Przełożyć do keksówki i odstawić na 12 godz. do wyrośnięcia."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Piec 60 min w 230°C, ostudzić na kratce."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tips": [],
+  "nutrition": null,
+  "tags": [
+    "Pieczywo",
+    "Wegańskie"
+  ],
+  "country": null
+}

@@ -1,0 +1,200 @@
+{
+  "schema": 1,
+  "id": "r900001",
+  "source": {
+    "site": "cookidoo",
+    "url": "https://cookidoo.international/recipes/recipe/en/r900001",
+    "capturedAt": "2026-11-20T12:00:00.000Z"
+  },
+  "lang": "en",
+  "title": "Steamed chicken with vegetables and rice",
+  "image": null,
+  "rating": {
+    "value": 4.2,
+    "count": "312"
+  },
+  "times": {
+    "prepMin": 15,
+    "totalMin": 45
+  },
+  "servings": {
+    "amount": 4,
+    "unit": "portions"
+  },
+  "difficulty": "medium",
+  "devices": [
+    "TM6",
+    "TM5"
+  ],
+  "appliances": [],
+  "utensils": [
+    "Varoma"
+  ],
+  "ingredientGroups": [
+    {
+      "title": "Rice",
+      "items": [
+        {
+          "text": "250 g basmati rice",
+          "note": null
+        },
+        {
+          "text": "1000 g water",
+          "note": null
+        },
+        {
+          "text": "1 tsp salt",
+          "note": null
+        }
+      ]
+    },
+    {
+      "title": "Chicken and vegetables",
+      "items": [
+        {
+          "text": "500 g chicken breast",
+          "note": "cut in strips"
+        },
+        {
+          "text": "2 carrots",
+          "note": "sliced"
+        },
+        {
+          "text": "200 g broccoli florets",
+          "note": null
+        },
+        {
+          "text": "2 garlic cloves",
+          "note": null
+        },
+        {
+          "text": "30 g soy sauce",
+          "note": null
+        }
+      ]
+    }
+  ],
+  "stepGroups": [
+    {
+      "title": "Rice",
+      "steps": [
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Place garlic in mixing bowl and chop "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "3 sec/speed 5",
+                "durationSec": 3,
+                "temperature": null,
+                "speed": "5",
+                "reverse": false,
+                "mode": null,
+                "glyphs": []
+              }
+            },
+            {
+              "kind": "text",
+              "text": "."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Insert simmering basket, add rice, water and salt. Cook "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "20 min/100°C/speed 4",
+                "durationSec": 1200,
+                "temperature": "100°C",
+                "speed": "4",
+                "reverse": false,
+                "mode": null,
+                "glyphs": []
+              }
+            },
+            {
+              "kind": "text",
+              "text": "."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Chicken and vegetables",
+      "steps": [
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Place chicken and vegetables in Varoma dish and steam "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "25 min/Varoma/spoon",
+                "durationSec": 1500,
+                "temperature": "Varoma",
+                "speed": "spoon",
+                "reverse": true,
+                "mode": null,
+                "glyphs": [
+                  "e003"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": ". Toss with soy sauce and serve with the rice."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Blitz the leftover sauce "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "Turbo/1 sec/2 times",
+                "durationSec": 1,
+                "temperature": null,
+                "speed": null,
+                "reverse": false,
+                "mode": "turbo",
+                "glyphs": [
+                  "e002"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "text": " and drizzle over."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tips": [
+    "Swap broccoli for green beans.",
+    "Leftovers keep 2 days in the fridge."
+  ],
+  "nutrition": null,
+  "tags": [
+    "Main dish",
+    "Healthy",
+    "Gluten free"
+  ],
+  "country": "International"
+}
