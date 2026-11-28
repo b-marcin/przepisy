@@ -20,13 +20,25 @@ var Cookidoo = (() => {
   const all = (root, selector) => Array.from(root?.querySelectorAll(selector) ?? [])
   const texts = (root, selector) => all(root, selector).map(node => clean(node.textContent)).filter(Boolean)
 
-  function recipeLocation(input) {
+  function cookidooUrl(input) {
     const url = URL.parse(input)
     if (url?.protocol !== "https:" || !/^(?:www\.)?cookidoo\.(?:[a-z]{2,}|(?:co|com|net|org)\.[a-z]{2})$/i.test(url.hostname)) {
       return null
     }
-    const match = url.pathname.match(/^\/recipes\/recipe\/([a-z]+(?:[-_][a-z]+)*)\/(r\d+)\/?$/i)
+    return url
+  }
+
+  function recipeLocation(input) {
+    const url = cookidooUrl(input)
+    const match = url?.pathname.match(/^\/recipes\/recipe\/([a-z]+(?:[-_][a-z]+)*)\/(r\d+)\/?$/i)
     return match ? { lang: match[1], id: match[2], canonical: url.origin + match[0].replace(/\/$/, "") } : null
+  }
+
+  function searchLocation(input) {
+    const url = cookidooUrl(input)
+    if (!url || !/^(?:www\.)?cookidoo\.(?:pl|de|at|ch|co\.uk|com\.au|international|es|it|fr|nl|pt)$/.test(url.hostname)) return null
+    const match = url.pathname.match(/^\/search\/([a-z]+(?:[-_][a-z]+)*)(?:\/|$)/i)
+    return match ? { origin: url.origin, lang: match[1] } : null
   }
 
   function durationSeconds(value) {
@@ -73,13 +85,17 @@ var Cookidoo = (() => {
     return Array.from(groups.values())
   }
 
-  function ingredient(item) {
+  function ingredient(item, baseUrl) {
     const note = text(item, ".recipe-ingredient__description")
     const nameNode = item.querySelector(".recipe-ingredient__name")
     const copy = nameNode ?? item.cloneNode(true)
     if (!nameNode) copy.querySelector(".recipe-ingredient__description")?.remove()
     const name = clean(copy.textContent)
-    return name ? { text: name, note } : null
+    const src = item.querySelector("img.recipe-ingredient__image")?.getAttribute("src")
+    const address = src ? URL.parse(src, baseUrl) : null
+    const icon = address?.origin === "https://assets.tmecosys.com" && !address.username && !address.password
+      ? address.href : null
+    return name ? { text: name, note, icon } : null
   }
 
   function step(item) {
@@ -111,7 +127,8 @@ var Cookidoo = (() => {
     const title = text(doc, ".recipe-card__name, recipe-details h1") ??
       clean(doc.querySelector('meta[property="og:title"]')?.getAttribute("content") ?? "")
     if (!title) return { error: "Brak tytułu przepisu." }
-    const ingredientGroups = listGroups(doc.querySelector("#ingredients-section"), "ul", ingredient, "items")
+    const ingredientGroups = listGroups(doc.querySelector("#ingredients-section"), "ul",
+      item => ingredient(item, location.canonical), "items")
     if (!ingredientGroups.length) return { error: "Brak składników przepisu. Sprawdź, czy jesteś zalogowany do Cookidoo." }
 
     const parameter = icon => text(doc, ".recipe-card__cook-param ." + icon + " + span")
@@ -161,9 +178,11 @@ var Cookidoo = (() => {
     }
   }
 
-  return { parseCookidoo, parseSetting, recipeLocation }
+  return { parseCookidoo, parseSetting, recipeLocation, searchLocation }
 })()
 
 typeof module === "object"
   ? (module.exports = Cookidoo)
-  : Cookidoo.parseCookidoo(document, location.href)
+  : location.protocol === "chrome-extension:"
+    ? undefined
+    : Cookidoo.parseCookidoo(document, location.href)

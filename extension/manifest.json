@@ -5,7 +5,41 @@
   "version": "2026.11.28.2125",
   "version_name": "2026-11-28 21:25",
   "permissions": ["activeTab", "scripting", "storage"],
-  "host_permissions": ["https://assets.tmecosys.com/*", "https://api.github.com/*"],
+  "host_permissions": [
+    "https://assets.tmecosys.com/*",
+    "https://api.github.com/*",
+    "https://*.cookidoo.pl/*",
+    "https://*.cookidoo.de/*",
+    "https://*.cookidoo.at/*",
+    "https://*.cookidoo.ch/*",
+    "https://*.cookidoo.co.uk/*",
+    "https://*.cookidoo.com.au/*",
+    "https://*.cookidoo.international/*",
+    "https://*.cookidoo.es/*",
+    "https://*.cookidoo.it/*",
+    "https://*.cookidoo.fr/*",
+    "https://*.cookidoo.nl/*",
+    "https://*.cookidoo.pt/*"
+  ],
+  "content_scripts": [{
+    "matches": [
+      "https://*.cookidoo.pl/search/*",
+      "https://*.cookidoo.de/search/*",
+      "https://*.cookidoo.at/search/*",
+      "https://*.cookidoo.ch/search/*",
+      "https://*.cookidoo.co.uk/search/*",
+      "https://*.cookidoo.com.au/search/*",
+      "https://*.cookidoo.international/search/*",
+      "https://*.cookidoo.es/search/*",
+      "https://*.cookidoo.it/search/*",
+      "https://*.cookidoo.fr/search/*",
+      "https://*.cookidoo.nl/search/*",
+      "https://*.cookidoo.pt/search/*"
+    ],
+    "js": ["search-hook.js"],
+    "world": "MAIN",
+    "run_at": "document_start"
+  }],
   "action": {
     "default_title": "Przepisy",
     "default_popup": "popup.html",
