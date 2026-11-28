@@ -1,5 +1,5 @@
-import { clear, createStore, get, set } from 'idb-keyval'
-import type { Recipe, RecipeId, UserData } from '../../shared/recipe'
+import { clear, createStore, get, getMany, set } from 'idb-keyval'
+import type { Recipe, RecipeId, RecipeImage, UserData } from '../../shared/recipe'
 import { isAuthError, type LibrarySource, type Snapshot } from './source'
 
 export type SyncStatus =
@@ -31,6 +31,12 @@ interface StoredLibrary {
 const database = createStore('przepisy', 'library')
 const blobKey = (sha: string) => 'blob:' + sha
 const readLimit = 6
+const imageBatchMs = 50
+
+interface ImageFile {
+  mime: RecipeImage['mime']
+  paths: string[]
+}
 
 async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
   const results = new Array<R>(items.length)
@@ -96,7 +102,7 @@ export class LibraryStore {
     return value
   }
 
-  private async read(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
+  private async readCatalogue(snapshot: Snapshot, allowFetch: boolean) {
     const files = Object.entries(snapshot).filter(([path]) => /^(recipes|user)\/[^/]+\.json$/.test(path))
     const json = <T,>(bytes: Uint8Array<ArrayBuffer>): T => JSON.parse(new TextDecoder().decode(bytes))
     const loaded = await mapLimited(files, readLimit, async ([path, sha]) => path.startsWith('recipes/')
@@ -104,13 +110,61 @@ export class LibraryStore {
       : { kind: 'user' as const, user: await this.cached(sha, json<UserData>, allowFetch) })
     const recipes = loaded.flatMap((item) => item.kind === 'recipe' ? [item.recipe] : [])
     const users = loaded.flatMap((item) => item.kind === 'user' ? [[item.user.id, item.user] as const] : [])
-    const images = await mapLimited(recipes, readLimit, async ({ image }) => {
-      const sha = image && snapshot[image.path]
-      if (!image || !sha) return null
-      const blob = await this.cached(sha, (bytes) => new Blob([bytes], { type: image.mime }), allowFetch)
-      return [image.path, blob] as const
+    return {
+      snapshot: { ...snapshot }, recipes, users: Object.fromEntries(users), images: {},
+    } satisfies Catalogue
+  }
+
+  private async readCachedImages(catalogue: Catalogue) {
+    const newest = [...catalogue.recipes].sort((a, b) =>
+      Date.parse(b.source.capturedAt) - Date.parse(a.source.capturedAt))
+    const previous = this.state.catalogue
+    const files = new Map<string, ImageFile>()
+    const seen = new Set<string>()
+    for (const { image } of newest) {
+      if (!image || seen.has(image.path)) continue
+      const sha = catalogue.snapshot[image.path]
+      if (!sha) continue
+      seen.add(image.path)
+      const existing = previous?.snapshot[image.path] === sha ? previous.images[image.path] : undefined
+      if (existing) catalogue.images[image.path] = existing
+      else {
+        const file = files.get(sha)
+        if (file) file.paths.push(image.path)
+        else files.set(sha, { mime: image.mime, paths: [image.path] })
+      }
+    }
+    if (!files.size) return []
+    const blobs = await getMany<Blob>([...files.keys()].map(blobKey), database)
+    return [...files].filter(([, { paths }], index) => {
+      const blob = blobs[index]
+      if (!blob) return true
+      for (const path of paths) catalogue.images[path] = blob
+      return false
     })
-    return { snapshot, recipes, users: Object.fromEntries(users), images: Object.fromEntries(images.filter((image) => image !== null)) }
+  }
+
+  private async fetchImages(source: LibrarySource, files: [string, ImageFile][]) {
+    let batch: Record<string, Blob> = {}
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const flush = () => {
+      timer = undefined
+      const { catalogue } = this.state
+      if (!catalogue || !Object.keys(batch).length) return
+      this.publish({ catalogue: { ...catalogue, images: { ...catalogue.images, ...batch } } })
+      batch = {}
+    }
+    try {
+      await mapLimited(files, readLimit, async ([sha, { mime, paths }]) => {
+        const blob = new Blob([await source.readBlob(sha)], { type: mime })
+        await set(blobKey(sha), blob, database)
+        for (const path of paths) batch[path] = blob
+        timer ??= setTimeout(flush, imageBatchMs)
+      })
+    } finally {
+      clearTimeout(timer)
+      flush()
+    }
   }
 
   private hydrate() {
@@ -119,8 +173,11 @@ export class LibraryStore {
       if (!saved) return
       this.publish({ outbox: saved.outbox })
       if (saved.snapshot) {
-        const catalogue = await this.read(saved.snapshot, false).catch(() => null)
-        this.publish({ catalogue })
+        const catalogue = await this.readCatalogue(saved.snapshot, false).catch(() => null)
+        if (catalogue) {
+          await this.readCachedImages(catalogue)
+          this.publish({ catalogue })
+        }
       }
     })()
     return this.hydrated
@@ -186,7 +243,8 @@ export class LibraryStore {
       this.publish({ status: { kind: 'syncing' } })
       const source = await this.source
       const snapshot = await source.snapshot()
-      const catalogue = await this.read(snapshot, true)
+      const catalogue = await this.readCatalogue(snapshot, true)
+      const missingImages = await this.readCachedImages(catalogue)
       this.publish({ catalogue })
       await this.persist()
       while (!this.paused && this.state.outbox.size) {
@@ -194,15 +252,18 @@ export class LibraryStore {
         if (first.done) break
         const [id, data] = first.value
         const path = 'user/' + id + '.json'
-        const sha = await source.writeUserData(data, catalogue.snapshot[path])
+        const current = this.state.catalogue ?? catalogue
+        const sha = await source.writeUserData(data, current.snapshot[path])
         await set(blobKey(sha), data, database)
-        catalogue.users[id] = data
-        catalogue.snapshot[path] = sha
         const outbox = new Map(this.state.outbox)
         if (outbox.get(id) === data) outbox.delete(id)
-        this.publish({ catalogue: { ...catalogue }, outbox })
+        this.publish({
+          catalogue: { ...current, users: { ...current.users, [id]: data }, snapshot: { ...current.snapshot, [path]: sha } },
+          outbox,
+        })
         await this.persist()
       }
+      await this.fetchImages(source, missingImages)
       this.offlineSince = undefined
       this.publish({ status: { kind: 'synced', at: Date.now() } })
       return true

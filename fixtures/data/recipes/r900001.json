@@ -36,15 +36,18 @@
       "items": [
         {
           "text": "250 g basmati rice",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/17"
         },
         {
           "text": "1000 g water",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/194"
         },
         {
           "text": "1 tsp salt",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/38"
         }
       ]
     },
@@ -53,19 +56,23 @@
       "items": [
         {
           "text": "500 g chicken breast",
-          "note": "cut in strips"
+          "note": "cut in strips",
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/76"
         },
         {
           "text": "2 carrots",
-          "note": "sliced"
+          "note": "sliced",
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/23"
         },
         {
           "text": "200 g broccoli florets",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/101"
         },
         {
           "text": "2 garlic cloves",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/15"
         },
         {
           "text": "30 g soy sauce",

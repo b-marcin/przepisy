@@ -33,7 +33,8 @@
       "items": [
         {
           "text": "500 g mąki żytniej typ 2000",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/112"
         },
         {
           "text": "150 g zakwasu żytniego",
@@ -41,19 +42,23 @@
         },
         {
           "text": "450 g wody",
-          "note": "letniej"
+          "note": "letniej",
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/194"
         },
         {
           "text": "12 g soli",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/38"
         },
         {
           "text": "50 g słonecznika",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/207"
         },
         {
           "text": "50 g pestek dyni",
-          "note": null
+          "note": null,
+          "icon": "https://assets.tmecosys.com/image/upload/t_web_ingredient_48x48/icons/ingredient_icons/128"
         }
       ]
     }

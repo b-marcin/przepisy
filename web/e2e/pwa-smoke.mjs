@@ -7,6 +7,7 @@ import { preview } from 'vite'
 const address = 'http://127.0.0.1:4175/przepisy/'
 const path = 'recipes/r900002.json'
 const bytes = await readFile(new URL('../../fixtures/data/' + path, import.meta.url))
+const ingredient = await readFile(new URL('./ingredient.png', import.meta.url))
 const sha = createHash('sha1').update(bytes).digest('hex')
 const title = JSON.parse(bytes.toString('utf8')).title
 const server = await preview({
@@ -18,6 +19,7 @@ try {
   const browser = await chromium.launch()
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
+    await context.route('https://assets.tmecosys.com/**', (route) => route.fulfill({ body: ingredient, contentType: 'image/png' }))
     await context.route('https://api.github.com/repos/b-marcin/przepisy-data/**', (route) => {
       const pathname = new URL(route.request().url()).pathname
       if (pathname.endsWith('/git/trees/HEAD')) return route.fulfill({ json: { tree: [
@@ -35,7 +37,15 @@ try {
     await expect(page.getByText('Zsynchronizowano', { exact: true })).toBeVisible()
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null)
     assert.equal(new URL(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL)).pathname, '/przepisy/sw.js')
+    await page.getByRole('heading', { name: title }).click()
+    const icon = page.locator('.ingredient-picture img').first()
+    await icon.scrollIntoViewIfNeeded()
+    await expect.poll(() => icon.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
+    const iconUrl = await icon.evaluate((image) => image.currentSrc)
+    await expect.poll(() => page.evaluate(async (url) => Boolean(await caches.match(url, { cacheName: 'ingredient-icons' })), iconUrl)).toBe(true)
+    await page.getByRole('link', { name: 'Biblioteka' }).click()
     await context.setOffline(true)
+    await context.unroute('https://assets.tmecosys.com/**')
     await page.reload()
     await expect(page.getByRole('heading', { name: title })).toBeVisible()
     await expect(page.getByText('Offline', { exact: true })).toBeVisible()
@@ -43,9 +53,11 @@ try {
     await page.reload()
     await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible()
     await expect(page.getByRole('checkbox', { name: /500 g mąki żytniej/ })).toBeVisible()
+    await icon.scrollIntoViewIfNeeded()
+    await expect.poll(() => icon.evaluate((image) => image.naturalWidth)).toBeGreaterThan(0)
     await page.getByRole('link', { name: 'Gotuj', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Krok 1 z 3' })).toBeVisible()
-    console.log('Production PWA serves the app shell, library, recipe and first launch of cooking mode offline.')
+    console.log('Production PWA serves the app shell, library, recipe, cached ingredient pictures and cooking mode offline.')
   } finally {
     await browser.close()
   }
