@@ -1,3 +1,4 @@
+import { adminDevice, profileSnapshot } from './profiles-support'
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -20,6 +21,7 @@ const search = (page: Page) => page.getByRole('searchbox', { name: 'Szukaj przep
 const noOverflow = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
 
 test('biblioteka, wyszukiwanie, składniki i minutnik', async ({ page }, info) => {
+  await adminDevice(page)
   await routeIngredients(page)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -161,10 +163,11 @@ test('biblioteka, wyszukiwanie, składniki i minutnik', async ({ page }, info) =
 })
 
 test('zdjęcia składników w przepisie i trybie gotowania', async ({ page }, info) => {
+  await adminDevice(page)
   await routeIngredients(page)
   const recipe: Recipe = JSON.parse(readFileSync(new URL('../../fixtures/data/recipes/r900002.json', import.meta.url), 'utf8'))
   recipe.ingredientGroups[0].items[0].text += ', najlepiej świeżo mielonej z pełnego przemiału'
-  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { 'recipes/r900002.json': 'wrapped-ingredient' } }))
+  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { ...profileSnapshot, 'recipes/r900002.json': 'wrapped-ingredient' } }))
   await page.route('**/__fixtures/blob/wrapped-ingredient', (route) => route.fulfill({ json: recipe }))
   await page.goto('./#/r/r900002')
   const ingredients = page.locator('.ingredients-section')
@@ -203,11 +206,12 @@ test('zdjęcia składników w przepisie i trybie gotowania', async ({ page }, in
 })
 
 test('wczytywanie i pusta biblioteka', async ({ page }, info) => {
+  await adminDevice(page)
   let showEmpty!: () => void
   const pending = new Promise<void>((resolve) => { showEmpty = resolve })
   await page.route('**/__fixtures/snapshot', async (route) => {
     await pending
-    await route.fulfill({ json: {} })
+    await route.fulfill({ json: profileSnapshot })
   })
   await page.goto('./#/')
   try {
@@ -224,6 +228,7 @@ test('wczytywanie i pusta biblioteka', async ({ page }, info) => {
 })
 
 test('błąd dostępu i ponowna konfiguracja', async ({ page }, info) => {
+  await adminDevice(page)
   await page.addInitScript(() => {
     localStorage.setItem('przepisy:connection', JSON.stringify({ token: 'invalid-test-token', repo: 'b-marcin/przepisy-data' }))
   })

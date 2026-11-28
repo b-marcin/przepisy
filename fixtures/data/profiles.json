@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "profiles": [
+    {
+      "id": "ala",
+      "name": "Ala",
+      "role": "admin"
+    },
+    {
+      "id": "olek",
+      "name": "Olek",
+      "role": "member"
+    }
+  ]
+}

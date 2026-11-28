@@ -1,4 +1,4 @@
-// Source of truth for the data repo's files. The extension writes Recipe, the web app writes UserData.
+// Source of truth for the data repo's files. The extension writes Recipe, and the web app writes profile data.
 // Each file has exactly one writer, so the two never race on the same path.
 
 /** Cookidoo recipe id as it appears in the URL, e.g. "r111569". Also the file stem in the data repo. */
@@ -83,7 +83,7 @@ export interface TmSetting {
 
 export type TmMode = "dough" | "turbo" | "steam" | "other";
 
-/** user/<id>.json. Written only by the web app. Absent file means no user data yet. */
+/** profiles/<profileId>/user/<id>.json. Absent file means no user data yet. */
 export interface UserData {
   schema: 1;
   id: RecipeId;
@@ -92,4 +92,29 @@ export interface UserData {
   note: string; // free text, may be empty
   cookedOn: string[]; // ISO dates (YYYY-MM-DD), appended when cooking mode reaches the last step and the user confirms
   updatedAt: string; // ISO 8601
+}
+
+export type ProfileId = string & { readonly __brand: "ProfileId" };
+export type ListId = string & { readonly __brand: "ListId" };
+
+/** profiles.json at the data repo root. Managed by the admin outside the app. */
+export interface ProfilesFile {
+  schema: 1;
+  profiles: Profile[];
+}
+
+export interface Profile {
+  id: ProfileId;
+  name: string;
+  role: "admin" | "member";
+}
+
+/** profiles/<profileId>/lists/<listId>.json */
+export interface RecipeList {
+  schema: 1;
+  id: ListId;
+  title: string;
+  recipeIds: RecipeId[];
+  createdAt: string;
+  updatedAt: string;
 }

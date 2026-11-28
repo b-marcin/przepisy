@@ -4,7 +4,8 @@ import { ChefHat, Clock3, ExternalLink, Gauge, Heart, Star, Timer, Users } from 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel } from './food'
-import { LibraryStore, userFor } from './library-store'
+import { canEdit, LibraryStore, pendingUser, userFor, viewingProfile } from './library-store'
+import { RecipeLists } from './lists'
 import { Ingredients, StepContent, useChecklist } from './recipe-parts'
 import { cookHref } from './router'
 import { CookidooRating, Header, RecipePhoto } from './ui'
@@ -34,8 +35,8 @@ function Note({ id, note, store }: { id: Recipe['id']; note: string; store: Libr
     return () => { window.removeEventListener('pagehide', flush); flush() }
   }, [id, store])
   const value = draft ?? note
-  const status = value !== note && !state.outbox.has(id) ? 'Zapisywanie…'
-    : state.outbox.has(id) ? 'Zapisano na urządzeniu, wyślę po połączeniu' : 'Zapisano'
+  const status = value !== note && !pendingUser(state, id) ? 'Zapisywanie…'
+    : pendingUser(state, id) ? 'Zapisano na urządzeniu, wyślę po połączeniu' : 'Zapisano'
   return <section className="recipe-section">
     <div className="section-heading"><h2><label htmlFor="note">Moja notatka</label></h2><span className="muted note-status" role="status">{status}</span></div>
     <textarea id="note" rows={4} placeholder="Zapisz własne uwagi do przepisu…" value={value}
@@ -60,11 +61,13 @@ function Equipment({ recipe }: { recipe: Recipe }) {
 export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibraryStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const user = userFor(state, recipe.id)
+  const editable = canEdit(state)
+  const profile = viewingProfile(state)
   const checklist = useChecklist(recipe.id)
   const image = recipe.image ? state.catalogue?.images[recipe.image.path] : undefined
   let stepNumber = 0
   return <>
-    <Header />
+    <Header store={store} />
     <main className="shell recipe-page">
       <div className={'recipe-hero' + (image ? ' has-photo' : '')}>
         {image && <RecipePhoto recipe={recipe} blob={image} className="hero-photo" eager />}
@@ -79,7 +82,7 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
             {recipe.devices.length > 0 && <li className="device-facts">{recipe.devices.map((device) =>
               <span key={device} className="device-badge">{device}</span>)}</li>}
           </ul>
-          <div className="rating-block" role="group" aria-labelledby="user-rating">
+          {editable ? <div className="rating-block" role="group" aria-labelledby="user-rating">
             <p className="rating-label" id="user-rating">Twoja ocena</p>
             <div className="rating-controls">
               <Toggle className="button secondary icon-button favorite-toggle" pressed={user.favorite} aria-label="Ulubiony"
@@ -92,6 +95,11 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
               </ToggleGroup>
             </div>
           </div>
+          : (user.favorite || user.rating) && <div className="preview-rating">
+            {user.favorite && <span><Heart size={18} fill="currentColor" aria-hidden="true" /> Ulubiony</span>}
+            {user.rating && <span><Star size={18} fill="currentColor" aria-hidden="true" /> Ocena · {profile?.name}: {user.rating}/5</span>}
+          </div>}
+          <RecipeLists recipe={recipe} store={store} />
           <div className="hero-actions">
             <a className="button primary desktop-cook" href={cookHref(recipe.id)}><ChefHat size={19} aria-hidden="true" /> Gotuj</a>
             <a className="button quiet original-link" href={recipe.source.url} target="_blank" rel="noreferrer">Oryginał w Cookidoo <ExternalLink size={15} aria-hidden="true" /></a>
@@ -126,7 +134,8 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
           </section>
           <div className="recipe-follow-up">
             {recipe.tips.length > 0 && <section className="recipe-section"><h2>Wskazówki</h2><ul className="plain-list" lang={recipe.lang}>{recipe.tips.map((tip, index) => <li key={index}>{tip}</li>)}</ul></section>}
-            <Note id={recipe.id} note={user.note} store={store} />
+            {editable ? <Note id={recipe.id} note={user.note} store={store} />
+              : user.note && <section className="recipe-section"><h2>Notatka: {profile?.name}</h2><p className="readonly-note">{user.note}</p></section>}
           </div>
         </div>
       </div>

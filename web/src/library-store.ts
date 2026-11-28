@@ -1,6 +1,8 @@
-import { clear, createStore, get, getMany, set } from 'idb-keyval'
-import type { Recipe, RecipeId, RecipeImage, UserData } from '../../shared/recipe'
-import { isAuthError, type LibrarySource, type Snapshot } from './source'
+import { clear, createStore, delMany, get, getMany, keys, set } from 'idb-keyval'
+import type { ListId, Profile, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
+import { isAuthError, type LibrarySource, type Snapshot, type Write } from './source'
+
+import { isListId, isRecipeId, listPath, listTitle, newListId, parseList, parseProfiles, profileFile, userPath } from './profiles'
 
 export type SyncStatus =
   | { kind: 'idle' }
@@ -13,19 +15,23 @@ export type SyncStatus =
 interface Catalogue {
   snapshot: Snapshot
   recipes: Recipe[]
-  users: Record<string, UserData>
+  profiles: Profile[] | null
+  users: Map<ProfileId, Record<string, UserData>>
+  lists: Map<ProfileId, RecipeList[]>
   images: Record<string, Blob>
 }
 
 interface LibraryState {
   catalogue: Catalogue | null
-  outbox: ReadonlyMap<RecipeId, UserData>
+  deviceId: ProfileId | null
+  previewId: ProfileId | null
+  outbox: ReadonlyMap<string, Write>
   status: SyncStatus
 }
 
 interface StoredLibrary {
   snapshot: Snapshot | undefined
-  outbox: Map<RecipeId, UserData>
+  outbox: Map<string, Write>
 }
 
 const database = createStore('przepisy', 'library')
@@ -59,14 +65,54 @@ async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: 
   return results
 }
 
-export function userFor(state: LibraryState, id: RecipeId): UserData {
-  return state.outbox.get(id) ?? state.catalogue?.users[id] ?? {
+export function deviceProfile(state: LibraryState) {
+  return state.catalogue?.profiles?.find(({ id }) => id === state.deviceId)
+}
+
+export function visibleProfiles(state: LibraryState) {
+  const own = deviceProfile(state)
+  return own?.role === 'admin' ? state.catalogue?.profiles ?? [] : own ? [own] : []
+}
+
+export function viewingProfile(state: LibraryState) {
+  return visibleProfiles(state).find(({ id }) => id === state.previewId) ?? deviceProfile(state)
+}
+
+export function canEdit(state: LibraryState, profile = viewingProfile(state)?.id) {
+  const own = deviceProfile(state)
+  return !!own && own.id === profile && viewingProfile(state)?.id === own.id
+}
+
+export function pendingUser(state: LibraryState, id: RecipeId) {
+  const profile = viewingProfile(state)
+  const pending = profile && state.outbox.get(userPath(profile.id, id))
+  return pending?.kind === 'user' ? pending.data : undefined
+}
+
+export function userFor(state: LibraryState, id: RecipeId, profile = viewingProfile(state)?.id): UserData {
+  const pending = profile && state.outbox.get(userPath(profile, id))
+  return (pending?.kind === 'user' ? pending.data : profile && state.catalogue?.users.get(profile)?.[id]) ?? {
     schema: 1, id, favorite: false, rating: null, note: '', cookedOn: [], updatedAt: '',
   }
 }
 
+export function listsFor(state: LibraryState, profile = viewingProfile(state)?.id): RecipeList[] {
+  if (!profile) return []
+  const lists = new Map(state.catalogue?.lists.get(profile)?.map((list) => [list.id, list]))
+  const prefix = 'profiles/' + profile + '/lists/'
+  for (const [path, pending] of state.outbox) {
+    if (!path.startsWith(prefix)) continue
+    if (pending.kind === 'list') lists.set(pending.data.id, pending.data)
+    if (pending.kind === 'delete') {
+      const id = path.slice(prefix.length, -5)
+      if (isListId(id)) lists.delete(id)
+    }
+  }
+  return [...lists.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+}
+
 export class LibraryStore {
-  private state: LibraryState = { catalogue: null, outbox: new Map(), status: { kind: 'idle' } }
+  private state: LibraryState
   private readonly listeners = new Set<() => void>()
   private hydrated?: Promise<void>
   private active?: Promise<boolean>
@@ -78,7 +124,10 @@ export class LibraryStore {
     private readonly source: Promise<LibrarySource>,
     private readonly namespace: string,
     private readonly online = () => navigator.onLine,
-  ) {}
+    deviceId: ProfileId | null = null,
+  ) {
+    this.state = { catalogue: null, deviceId, previewId: null, outbox: new Map(), status: { kind: 'idle' } }
+  }
 
   getState = () => this.state
 
@@ -102,17 +151,54 @@ export class LibraryStore {
     return value
   }
 
-  private async readCatalogue(snapshot: Snapshot, allowFetch: boolean) {
-    const files = Object.entries(snapshot).filter(([path]) => /^(recipes|user)\/[^/]+\.json$/.test(path))
+  private async readCatalogue(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
     const json = <T,>(bytes: Uint8Array<ArrayBuffer>): T => JSON.parse(new TextDecoder().decode(bytes))
-    const loaded = await mapLimited(files, readLimit, async ([path, sha]) => path.startsWith('recipes/')
-      ? { kind: 'recipe' as const, recipe: await this.cached(sha, json<Recipe>, allowFetch) }
-      : { kind: 'user' as const, user: await this.cached(sha, json<UserData>, allowFetch) })
-    const recipes = loaded.flatMap((item) => item.kind === 'recipe' ? [item.recipe] : [])
-    const users = loaded.flatMap((item) => item.kind === 'user' ? [[item.user.id, item.user] as const] : [])
-    return {
-      snapshot: { ...snapshot }, recipes, users: Object.fromEntries(users), images: {},
-    } satisfies Catalogue
+    const profileSha = snapshot[profileFile]
+    const configuration = profileSha
+      ? await this.cached(profileSha, (bytes) => {
+        try { return parseProfiles(json<unknown>(bytes)) } catch { return null }
+      }, allowFetch)
+      : null
+    const profiles = configuration?.profiles ?? null
+    const own = profiles?.find(({ id }) => id === this.state.deviceId)
+    const allowed = new Map((own?.role === 'admin' ? profiles ?? [] : own ? [own] : []).map(({ id }) => [
+      'profiles/' + id + '/', id,
+    ]))
+    const scoped: Snapshot = {}
+    const reads: (() => Promise<void>)[] = []
+    const users = new Map<ProfileId, Record<string, UserData>>()
+    const lists = new Map<ProfileId, RecipeList[]>()
+    for (const [path, sha] of Object.entries(snapshot)) {
+      if (path === profileFile || /^images\//.test(path)) scoped[path] = sha
+      if (/^recipes\/[^/]+\.json$/.test(path)) {
+        scoped[path] = sha
+      }
+      const match = /^(profiles\/[^/]+\/)(user|lists)\/([^/]+)\.json$/.exec(path)
+      const profile = match && allowed.get(match[1])
+      if (!match || !profile) continue
+      const [, , folder, id] = match
+      if (folder === 'user' && isRecipeId(id)) {
+        scoped[path] = sha
+        const data = users.get(profile) ?? {}
+        users.set(profile, data)
+        reads.push(async () => { data[id] = await this.cached(sha, json<UserData>, allowFetch) })
+      }
+      if (folder === 'lists' && isListId(id)) {
+        scoped[path] = sha
+        const entries = lists.get(profile) ?? []
+        lists.set(profile, entries)
+        reads.push(async () => {
+          const list = await this.cached(sha, (bytes) => {
+            try { return parseList(json<unknown>(bytes)) } catch { return null }
+          }, allowFetch)
+          if (list?.id === id) entries.push(list)
+        })
+      }
+    }
+    const ordered = await mapLimited(Object.entries(scoped).filter(([path]) => path.startsWith('recipes/')), readLimit,
+      ([, sha]) => this.cached(sha, json<Recipe>, allowFetch))
+    await mapLimited(reads, readLimit, (read) => read())
+    return { snapshot: scoped, profiles, recipes: ordered, users, lists, images: {} }
   }
 
   private async readCachedImages(catalogue: Catalogue) {
@@ -193,18 +279,66 @@ export class LibraryStore {
     return write
   }
 
-  async edit(id: RecipeId, change: Partial<Pick<UserData, 'favorite' | 'rating' | 'note' | 'cookedOn'>>) {
+  view(profile: ProfileId | null) {
+    const own = deviceProfile(this.state)
+    if (!profile || profile === own?.id) {
+      this.publish({ previewId: null })
+      if (this.state.outbox.size) void this.sync()
+    } else if (own?.role === 'admin' && visibleProfiles(this.state).some(({ id }) => id === profile)) {
+      this.publish({ previewId: profile })
+    }
+  }
+
+  private async queue(path: string, write: Write) {
+    const outbox = new Map(this.state.outbox)
+    outbox.set(path, write)
+    this.publish({ outbox })
     try {
-      await this.hydrate()
-      if (this.paused) return
-      const outbox = new Map(this.state.outbox)
-      outbox.set(id, { ...userFor(this.state, id), ...change, updatedAt: new Date().toISOString() })
-      this.publish({ outbox })
       await this.persist()
       await this.sync()
     } catch (error) {
       this.failed(error)
     }
+  }
+
+  async edit(id: RecipeId, change: Partial<Pick<UserData, 'favorite' | 'rating' | 'note' | 'cookedOn'>>) {
+    const profile = this.state.deviceId
+    if (this.paused || !profile || !canEdit(this.state, profile)) return
+    const data = { ...userFor(this.state, id), ...change, updatedAt: new Date().toISOString() }
+    await this.queue(userPath(profile, id), { kind: 'user', data })
+  }
+
+  async saveList(profile: ProfileId, draft: { title: string; recipeIds?: RecipeId[]; id?: ListId }): Promise<{ id: ListId; error?: never } | { id?: never; error: string }> {
+    if (this.paused || !canEdit(this.state, profile)) return { error: 'Profil jest dostępny tylko do podglądu.' }
+    const lists = listsFor(this.state, profile)
+    const existing = lists.find(({ id }) => id === draft.id)
+    if (draft.id && !existing) return { error: 'Lista jest już niedostępna.' }
+    const checked = listTitle(draft.title, lists, draft.id)
+    if (checked.error !== undefined) return { error: checked.error }
+    const now = new Date().toISOString()
+    let id = draft.id ?? newListId()
+    while (!draft.id && lists.some((list) => list.id === id)) id = newListId()
+    const data: RecipeList = {
+      schema: 1, id, title: checked.title, recipeIds: [...new Set(draft.recipeIds ?? existing?.recipeIds ?? [])],
+      createdAt: existing?.createdAt ?? now, updatedAt: now,
+    }
+    void this.queue(listPath(profile, id), { kind: 'list', data })
+    return { id }
+  }
+
+  async setListRecipe(profile: ProfileId, id: ListId, recipe: RecipeId, included: boolean) {
+    if (this.paused || !canEdit(this.state, profile)) return
+    const list = listsFor(this.state, profile).find((entry) => entry.id === id)
+    if (!list || list.recipeIds.includes(recipe) === included) return
+    const recipeIds = included ? [...list.recipeIds, recipe] : list.recipeIds.filter((entry) => entry !== recipe)
+    await this.queue(listPath(profile, id), {
+      kind: 'list', data: { ...list, recipeIds, updatedAt: new Date().toISOString() },
+    })
+  }
+
+  async deleteList(profile: ProfileId, id: ListId) {
+    if (this.paused || !canEdit(this.state, profile) || !listsFor(this.state, profile).some((list) => list.id === id)) return
+    await this.queue(listPath(profile, id), { kind: 'delete' })
   }
 
   private failed(error: unknown) {
@@ -228,7 +362,7 @@ export class LibraryStore {
       let synced: boolean
       do {
         synced = await this.refresh()
-      } while (synced && !this.paused && this.state.outbox.size)
+      } while (synced && !this.paused && canEdit(this.state) && this.state.outbox.size)
       return synced
     } finally {
       this.active = undefined
@@ -247,20 +381,33 @@ export class LibraryStore {
       const missingImages = await this.readCachedImages(catalogue)
       this.publish({ catalogue })
       await this.persist()
-      while (!this.paused && this.state.outbox.size) {
+      const profile = this.state.deviceId
+      while (!this.paused && profile && canEdit(this.state, profile) && this.state.outbox.size) {
         const first = this.state.outbox.entries().next()
         if (first.done) break
-        const [id, data] = first.value
-        const path = 'user/' + id + '.json'
+        const [path, write] = first.value
         const current = this.state.catalogue ?? catalogue
-        const sha = await source.writeUserData(data, current.snapshot[path])
-        await set(blobKey(sha), data, database)
+        const updated: Catalogue = { ...current, snapshot: { ...current.snapshot } }
+        if (write.kind === 'delete') {
+          await source.delete(path, current.snapshot[path])
+          delete updated.snapshot[path]
+          updated.lists = new Map(current.lists).set(profile,
+            (current.lists.get(profile) ?? []).filter(({ id }) => listPath(profile, id) !== path))
+        } else {
+          const sha = await source.write(path, write.data, current.snapshot[path])
+          await set(blobKey(sha), write.data, database)
+          updated.snapshot[path] = sha
+          if (write.kind === 'user') {
+            updated.users = new Map(current.users).set(profile, { ...current.users.get(profile), [write.data.id]: write.data })
+          } else {
+            const data = write.data
+            updated.lists = new Map(current.lists).set(profile,
+              [...(current.lists.get(profile) ?? []).filter(({ id }) => id !== data.id), data])
+          }
+        }
         const outbox = new Map(this.state.outbox)
-        if (outbox.get(id) === data) outbox.delete(id)
-        this.publish({
-          catalogue: { ...current, users: { ...current.users, [id]: data }, snapshot: { ...current.snapshot, [path]: sha } },
-          outbox,
-        })
+        if (outbox.get(path) === write) outbox.delete(path)
+        this.publish({ catalogue: updated, outbox })
         await this.persist()
       }
       await this.fetchImages(source, missingImages)
@@ -276,9 +423,13 @@ export class LibraryStore {
   async reset(preserveOutbox: boolean) {
     this.paused = true
     try {
+      await this.hydrate()
       await this.active
       await this.persistence
-      await clear(database)
+      if (preserveOutbox) {
+        const blobs = (await keys(database)).filter((key) => typeof key === 'string' && key.startsWith('blob:'))
+        await delMany(blobs, database)
+      } else await clear(database)
       this.hydrated = undefined
       this.publish({
         catalogue: null,

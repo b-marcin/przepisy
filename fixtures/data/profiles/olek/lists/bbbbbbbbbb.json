@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "bbbbbbbbbb",
+  "title": "Weekendowe wypieki",
+  "recipeIds": [
+    "r900002",
+    "r111569"
+  ],
+  "createdAt": "2026-11-21T17:00:00Z",
+  "updatedAt": "2026-11-21T17:00:00Z"
+}

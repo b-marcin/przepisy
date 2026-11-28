@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "id": "r900002",
+  "favorite": true,
+  "rating": 4,
+  "note": "Spróbować z pestkami dyni.",
+  "cookedOn": [
+    "2026-11-21"
+  ],
+  "updatedAt": "2026-11-21T17:00:00Z"
+}
