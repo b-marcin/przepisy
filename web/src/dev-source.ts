@@ -1,20 +1,20 @@
 import type { RecipeList, UserData } from '../../shared/recipe'
-import { mapLimited, type LibrarySource, type Snapshot } from './source'
+import { readTextsViaBlobs, type LibrarySource, type Snapshot, type TreeSnapshot } from './source'
 
 const endpoint = import.meta.env.BASE_URL + '__fixtures/'
 
 export class DevSource implements LibrarySource {
   private readonly writes = new Map<string, { sha: string; bytes: Uint8Array<ArrayBuffer> } | null>()
 
-  async snapshot(): Promise<Snapshot> {
+  async snapshot(): Promise<TreeSnapshot> {
     const response = await fetch(endpoint + 'snapshot')
     if (!response.ok) throw new Error('Nie udało się otworzyć danych testowych.')
-    const fixtures: Snapshot = await response.json()
+    const files: Snapshot = await response.json()
     for (const [path, write] of this.writes) {
-      if (write) fixtures[path] = write.sha
-      else delete fixtures[path]
+      if (write) files[path] = write.sha
+      else delete files[path]
     }
-    return fixtures
+    return { files }
   }
 
   async readBlob(sha: string) {
@@ -25,9 +25,8 @@ export class DevSource implements LibrarySource {
     return new Uint8Array(await response.arrayBuffer())
   }
 
-  async readTexts(shas: string[]) {
-    const decoder = new TextDecoder()
-    return new Map(await mapLimited(shas, 6, async (sha) => [sha, decoder.decode(await this.readBlob(sha))]))
+  readTexts(shas: string[]) {
+    return readTextsViaBlobs((sha) => this.readBlob(sha), shas)
   }
 
   async write(path: string, data: UserData | RecipeList) {

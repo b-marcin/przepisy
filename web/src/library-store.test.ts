@@ -28,7 +28,10 @@ type FixtureSource = Omit<LibrarySource, 'readTexts'>
 function scopedSource(source: FixtureSource): LibrarySource {
   return {
     ...source,
-    snapshot: async () => ({ ...await source.snapshot(), ...profileSnapshot }),
+    snapshot: async () => {
+      const tree = await source.snapshot()
+      return { ...tree, files: { ...tree.files, ...profileSnapshot } }
+    },
     readTexts: async (shas) => new Map(await Promise.all(shas.map(async (sha): Promise<[string, string]> => [
       sha, new TextDecoder().decode(sha === 'test-config' ? encode(config) : await source.readBlob(sha)),
     ]))),
@@ -38,7 +41,7 @@ function scopedSource(source: FixtureSource): LibrarySource {
 it('utrzymuje najnowszą zmianę w outboxie po przeładowaniu i wysyła ją po odzyskaniu połączenia', async () => {
   let connected = true
   const source = {
-    snapshot: vi.fn(async () => ({})),
+    snapshot: vi.fn(async () => ({ files: {} })),
     readBlob: vi.fn(async () => new Uint8Array()),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('saved'),
@@ -74,7 +77,7 @@ it('utrzymuje najnowszą zmianę w outboxie po przeładowaniu i wysyła ją po o
 it('otwiera ostatnią migawkę offline i pomija pobieranie zapisanych blobów przy synchronizacji', async () => {
   let connected = true
   const source = {
-    snapshot: vi.fn(async () => ({ 'recipes/r1.json': 'immutable-recipe' })),
+    snapshot: vi.fn(async () => ({ files: { 'recipes/r1.json': 'immutable-recipe' } })),
     readBlob: vi.fn(async () => new TextEncoder().encode(JSON.stringify({ id, title: 'Żurek', image: null }))),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('unused'),
@@ -92,7 +95,7 @@ it('otwiera ostatnią migawkę offline i pomija pobieranie zapisanych blobów pr
 
 it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa', async () => {
   const source = {
-    snapshot: vi.fn(async () => ({})),
+    snapshot: vi.fn(async () => ({ files: {} })),
     readBlob: vi.fn(async () => new Uint8Array()),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('saved'),
@@ -113,11 +116,42 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
   await editing
   expect(pending).toBe(0)
   expect(writes).toBe(1)
-  expect(source.snapshot).toHaveBeenCalledTimes(2)
+  expect(await store.sync()).toBe(true)
+  expect(userFor(store.getState(), id).note).toBe('w trakcie')
+  expect(source.snapshot).toHaveBeenCalledTimes(1)
   expect(store.getState().status.kind).toBe('synced')
   expect(source.write).toHaveBeenCalledExactlyOnceWith(userPath(ala, id), expect.objectContaining({
     note: 'w trakcie', favorite: true,
   }), undefined)
+})
+
+it('throttles successful tree polls and retries a failed poll immediately', async () => {
+  const tree = { files: {}, etag: '"throttle"' }
+  const source = {
+    snapshot: vi.fn<LibrarySource['snapshot']>()
+      .mockResolvedValueOnce(tree)
+      .mockRejectedValueOnce(new Error('Tree unavailable'))
+      .mockResolvedValueOnce(tree),
+    readTexts: vi.fn<LibrarySource['readTexts']>(),
+    readBlob: vi.fn<LibrarySource['readBlob']>(),
+    write: vi.fn<LibrarySource['write']>(),
+    delete: vi.fn<LibrarySource['delete']>(),
+  } satisfies LibrarySource
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(0)
+  try {
+    const store = new LibraryStore(Promise.resolve(source), 'tree-throttle', () => true)
+    expect(await store.sync()).toBe(true)
+    vi.setSystemTime(29_999)
+    expect(await store.sync()).toBe(true)
+    expect(source.snapshot.mock.calls).toEqual([[undefined]])
+    vi.setSystemTime(30_000)
+    expect(await store.sync()).toBe(false)
+    expect(await store.sync()).toBe(true)
+    expect(source.snapshot.mock.calls).toEqual([[undefined], [tree], [tree]])
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('loads requested photos only, deduplicates SHA, cancels queued work and publishes batches', async () => {
@@ -130,7 +164,7 @@ it('loads requested photos only, deduplicates SHA, cancels queued work and publi
   ]))
   const pending: (() => void)[] = []
   const source = {
-    snapshot: async () => snapshot,
+    snapshot: async () => ({ files: snapshot }),
     readTexts: async (keys: string[]) => new Map(keys.map((sha) => [
       sha, JSON.stringify({ image: images[Number(sha.split(':')[1])] }),
     ])),
@@ -279,12 +313,13 @@ it('reserves the REST budget for writes and resumes queued photos after reset', 
 it('reuses a restored tree on 304 when switching from a member to an admin', async () => {
   const adminPath = userPath(ala, id)
   const memberPath = userPath(olek, id)
+  const tree = [
+    { path: 'profiles.json', type: 'blob', sha: 'switch-config' },
+    { path: adminPath, type: 'blob', sha: 'switch-ala' },
+    { path: memberPath, type: 'blob', sha: 'switch-olek' },
+  ]
   const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ tree: [
-      { path: 'profiles.json', type: 'blob', sha: 'switch-config' },
-      { path: adminPath, type: 'blob', sha: 'switch-ala' },
-      { path: memberPath, type: 'blob', sha: 'switch-olek' },
-    ] }, { headers: { etag: '"switch"' } }))
+    .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"switch"' } }))
     .mockResolvedValueOnce(Response.json({ data: { repository: {
       b0: { oid: 'switch-config', text: JSON.stringify(config) },
     } } }))
@@ -292,6 +327,7 @@ it('reuses a restored tree on 304 when switching from a member to an admin', asy
       b0: { oid: 'switch-olek', text: JSON.stringify({ id, note: 'Member' }) },
     } } }))
     .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"switch"' } }))
     .mockResolvedValueOnce(Response.json({ data: { repository: {
       b0: { oid: 'switch-ala', text: JSON.stringify({ id, note: 'Admin' }) },
     } } }))
@@ -309,7 +345,8 @@ it('reuses a restored tree on 304 when switching from a member to an admin', asy
     expect(await admin.sync()).toBe(true)
     expect(userFor(admin.getState(), id).note).toBe('Admin')
     expect(userFor(admin.getState(), id, olek).note).toBe('Member')
-    expect(fetch).toHaveBeenCalledTimes(5)
+    expect(fetch.mock.calls[4][1].headers.has('if-none-match')).toBe(false)
+    expect(fetch).toHaveBeenCalledTimes(6)
   } finally {
     vi.unstubAllGlobals()
   }
@@ -380,7 +417,7 @@ function profileSource(prefix = 'sha:') {
   }
   const snapshot = Object.fromEntries(Object.keys(files).map((path) => [path, prefix + path]))
   return {
-    snapshot: async () => ({ ...snapshot }),
+    snapshot: async () => ({ files: { ...snapshot } }),
     readBlob: vi.fn(async (sha: string) => encode(files[sha.slice(prefix.length)])),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('written'),
     delete: vi.fn<LibrarySource['delete']>().mockImplementation(async (path) => { delete snapshot[path] }),
@@ -408,6 +445,8 @@ it('trwale kolejkuje usunięcie listy offline i przekazuje aktualny SHA przy syn
   expect(source.write).not.toHaveBeenCalled()
   expect(reopened.getState().outbox.size).toBe(0)
   expect(reopened.getState().catalogue?.snapshot).not.toHaveProperty(path)
+  expect(await reopened.sync()).toBe(true)
+  expect(listsFor(reopened.getState())).toEqual([])
 })
 
 it('czyta i zachowuje w migawce wyłącznie własne pliki użytkownika', async () => {
