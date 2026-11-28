@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Przepisy",
   "description": "Zapisuj przepisy z Cookidoo w swojej bibliotece.",
-  "version": "2026.11.28.2154",
-  "version_name": "2026-11-28 21:54",
+  "version": "2026.11.28.2308",
+  "version_name": "2026-11-28 23:08",
   "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "https://assets.tmecosys.com/*",
