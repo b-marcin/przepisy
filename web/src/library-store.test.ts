@@ -527,7 +527,7 @@ it('selects existing photo slots before and after loading the blob', async () =>
   const { recipePhoto } = await import('./library-store')
   const image = { path: 'images/selector.webp', mime: 'image/webp', width: 1, height: 1 }
   const source = scopedSource({
-    snapshot: async () => ({ 'recipes/r1.json': 'selector-recipe', [image.path]: 'selector-photo' }),
+    snapshot: async () => ({ files: { 'recipes/r1.json': 'selector-recipe', [image.path]: 'selector-photo' } }),
     readBlob: async (sha) => sha === 'selector-recipe' ? encode({ id, image }) : new Uint8Array([1]),
     write: async () => 'unused',
     delete: async () => {},
