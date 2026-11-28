@@ -1,6 +1,6 @@
 ﻿import { describe, expect, it } from 'vitest'
 import type { Recipe, RecipeId, Step } from '../../shared/recipe'
-import { detectDurations, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
+import { detectDurations, difficultyLevel, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
 
 const recipe: Recipe = {
   schema: 1, id: 'r1' as RecipeId, source: { site: 'cookidoo', url: '', capturedAt: '' },
@@ -21,6 +21,16 @@ describe('biblioteka', () => {
   it.each([[0, '0 przepisów'], [1, '1 przepis'], [2, '2 przepisy'], [5, '5 przepisów'], [12, '12 przepisów'], [22, '22 przepisy']])(
     'odmienia liczbę %i', (count, expected) => expect(recipeCount(count)).toBe(expected),
   )
+})
+
+describe('trudność', () => {
+  it.each([
+    ['łatwy', 'easy'], ['ŁATWE', 'easy'], ['easy', 'easy'], ['Einfach', 'easy'],
+    [' średni ', 'medium'], ['Średnie', 'medium'], ['medium', 'medium'], ['mittel', 'medium'],
+    ['zaawansowany', 'advanced'], ['Zaawansowane', 'advanced'], ['trudny', 'advanced'],
+    ['advanced', 'advanced'], ['difficult', 'advanced'], ['aufwendig', 'advanced'],
+    ['nieznana', null], ['constructor', null], ['', null], [null, null],
+  ])('odczytuje %j jako %j', (label, level) => expect(difficultyLevel(label)).toBe(level))
 })
 
 describe('ocena Cookidoo', () => {

@@ -6,7 +6,7 @@ import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Users, X } from 'lucide-react'
 import { memo, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
-import { minutesLabel, recipeCount, recipeSearch, reviewCount } from './food'
+import { difficultyLevel, minutesLabel, recipeCount, recipeSearch, reviewCount, type DifficultyLevel } from './food'
 import { LibraryStore, userFor, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
 import { cn, CookidooRating, Header, RecipePhoto, StandIn } from './ui'
@@ -32,6 +32,12 @@ const buckets = [
   { value: '60', label: 'Do 60 min', match: (time: number) => time <= 60 },
   { value: 'long', label: 'Dłużej', description: 'Powyżej 60 min', match: (time: number) => time > 60 },
 ]
+
+const difficulties = [
+  { level: 'easy', label: 'Łatwe' },
+  { level: 'medium', label: 'Średnie' },
+  { level: 'advanced', label: 'Zaawansowane' },
+] satisfies { level: DifficultyLevel; label: string }[]
 
 export const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image, actions, onOpen }: {
   recipe: Recipe; favorite?: boolean; rating?: UserData['rating']; image?: Blob; actions?: ReactNode; onOpen?: () => void
@@ -63,9 +69,21 @@ export function Library({ store }: { store: LibraryStore }) {
   const [query, setQuery] = useState('')
   const [favorite, setFavorite] = useState(false)
   const [time, setTime] = useState<string[]>([])
+  const [difficulty, setDifficulty] = useState<DifficultyLevel[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [sort, setSort] = useState('recent')
   const recipes = state.catalogue?.recipes ?? noRecipes
+  const difficultyCounts = useMemo(() => {
+    const counts = { easy: 0, medium: 0, advanced: 0 }
+    for (const recipe of recipes) {
+      const level = difficultyLevel(recipe.difficulty)
+      if (level) counts[level]++
+    }
+    return counts
+  }, [recipes])
+  if (difficulty.some((level) => difficultyCounts[level] === 0)) {
+    setDifficulty(difficulty.filter((level) => difficultyCounts[level] > 0))
+  }
   const rankedTags = useMemo(() => {
     const counts = new Map<string, number>()
     for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
@@ -75,12 +93,16 @@ export function Library({ store }: { store: LibraryStore }) {
   const visible = useMemo(() => {
     const matches = recipeSearch(query)
     const user = (recipe: Recipe) => userFor(state, recipe.id)
-    return recipes.filter((recipe) => matches(recipe) &&
-      (!favorite || user(recipe)?.favorite) &&
-      (!bucket || recipe.times.totalMin !== null && bucket.match(recipe.times.totalMin)) &&
-      tags.every((tag) => recipe.tags.includes(tag)))
-      .sort((a, b) => sorters[sort].compare(a, b, user))
-  }, [recipes, query, favorite, bucket, tags, sort, state])
+    return recipes.filter((recipe) => {
+      if (!matches(recipe) ||
+        (favorite && !user(recipe)?.favorite) ||
+        (bucket && (recipe.times.totalMin === null || !bucket.match(recipe.times.totalMin))) ||
+        !tags.every((tag) => recipe.tags.includes(tag))) return false
+      if (!difficulty.length) return true
+      const level = difficultyLevel(recipe.difficulty)
+      return level !== null && difficulty.includes(level)
+    }).sort((a, b) => sorters[sort].compare(a, b, user))
+  }, [recipes, query, favorite, bucket, tags, difficulty, sort, state])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -89,7 +111,13 @@ export function Library({ store }: { store: LibraryStore }) {
   const label = syncLabel[status]
   const syncName = warning ? label + '. Otwórz ustawienia'
     : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
-  const clear = () => { setQuery(''); setFavorite(false); setTime([]); setTags([]) }
+  const clear = () => {
+    setQuery('')
+    setFavorite(false)
+    setTime([])
+    setTags([])
+    setDifficulty([])
+  }
   const toggleTag = (tag: string, pressed: boolean) => setTags((current) =>
     pressed ? [...new Set([...current, tag])] : current.filter((selected) => selected !== tag))
 
@@ -146,6 +174,23 @@ export function Library({ store }: { store: LibraryStore }) {
           </div>
           <div className="filter-row">
             <Toggle pressed={favorite} onPressedChange={setFavorite} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
+            {Object.values(difficultyCounts).some(Boolean) && <Popover.Root>
+              <Popover.Trigger className="chip" data-filter-active={difficulty.length > 0 || undefined}>
+                <span className="tabular-nums">Trudność{difficulty.length > 0 && ' · ' + difficulty.length}</span>
+                <ChevronDown size={15} aria-hidden="true" />
+              </Popover.Trigger>
+              <Popover.Portal><Popover.Positioner align="start" sideOffset={6} className="floating">
+                <Popover.Popup className="popover difficulty-popover" aria-label="Filtr trudności">
+                  <ToggleGroup multiple orientation="vertical" value={difficulty} onValueChange={setDifficulty} aria-label="Trudność" className="difficulty-options">
+                    {difficulties.filter(({ level }) => difficultyCounts[level] > 0).map(({ level, label }) => (
+                      <Toggle key={level} value={level} className="chip">
+                        {label} <span className="tabular-nums">{difficultyCounts[level]}</span>
+                      </Toggle>
+                    ))}
+                  </ToggleGroup>
+                </Popover.Popup>
+              </Popover.Positioner></Popover.Portal>
+            </Popover.Root>}
             <ToggleGroup value={time} onValueChange={setTime} aria-label="Czas całkowity" className="filters">
               {buckets.map(({ value, label, description }) => <Toggle key={value} value={value} className="chip" title={description}>{label}</Toggle>)}
             </ToggleGroup>
