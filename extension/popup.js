@@ -1,0 +1,143 @@
+import { createGitHub } from "./github.js"
+import { defaults, normalizeSettings, readSettings } from "./settings.js"
+
+const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }
+const escape = value => String(value).replace(/[&<>"']/g, character => entities[character])
+const button = (action, label) => '<button class="button" type="button" data-action="' + action + '">' + label + '</button>'
+const link = (url, label, variant = "") =>
+  '<a class="button ' + variant + '" href="' + escape(url) + '" target="_blank" rel="noopener noreferrer">' +
+  label + '<span class="arrow" aria-hidden="true">↗</span></a>'
+
+function panel(title, message, action = "", icon = "") {
+  return '<section class="state-panel">' + icon + '<h1>' + title + '</h1>' +
+    (message ? '<p>' + message + '</p>' : "") + action + '</section>'
+}
+
+const polishNumber = new Intl.NumberFormat("pl-PL")
+const polishPlural = new Intl.PluralRules("pl-PL")
+function quantity(amount, forms) {
+  return polishNumber.format(amount) + " " + (forms[polishPlural.select(amount)] ?? forms.other)
+}
+
+function formatTime(minutes) {
+  if (minutes === null) return null
+  const rounded = Math.round(minutes)
+  const hours = Math.floor(rounded / 60)
+  const remainder = rounded % 60
+  return [hours ? hours + " godz." : "", remainder || !hours ? remainder + " min" : ""].filter(Boolean).join(" ")
+}
+
+function preview({ recipe, imageUrl }, exists) {
+  const ingredients = recipe.ingredientGroups.reduce((count, group) => count + group.items.length, 0)
+  const steps = recipe.stepGroups.reduce((count, group) => count + group.steps.length, 0)
+  const countLabel = quantity(ingredients, { one: "składnik", few: "składniki", other: "składników" }) +
+    " · " + quantity(steps, { one: "krok", few: "kroki", other: "kroków" })
+  const servings = recipe.servings
+  const details = [formatTime(recipe.times.totalMin), servings && polishNumber.format(servings.amount) + " " + servings.unit]
+    .filter(Boolean).join(" · ")
+  const image = imageUrl ? '<img src="' + escape(imageUrl) + '" alt="" referrerpolicy="no-referrer">' : ""
+
+  return '<article class="recipe-card"><div class="recipe-photo" aria-hidden="true"><span>' +
+    escape(Array.from(recipe.title)[0].toUpperCase()) +
+    '</span>' + image + '</div><div class="recipe-copy"><h1 class="recipe-title" lang="' + escape(recipe.lang) +
+    '">' + escape(recipe.title) + '</h1><div class="recipe-facts">' +
+    (details ? '<p>' + escape(details) + '</p>' : '') + '<p>' + countLabel + '</p></div></div></article>' +
+    '<div class="ready-actions"><p class="library-status' + (exists ? ' in-library' : '') + '">' +
+    (exists ? "Już w bibliotece" : "Jeszcze poza biblioteką") + '</p>' +
+    button("save", exists ? "Zaktualizuj" : "Zapisz w przepisach") + '</div>'
+}
+
+export function render(state) {
+  switch (state.type) {
+    case "checking":
+      return '<div class="skeleton" aria-hidden="true"><div></div><div></div><div></div></div>' +
+        '<p class="progress-label" role="status">Sprawdzanie strony…</p>'
+    case "notRecipe":
+      return panel("Otwórz przepis w Cookidoo", "Przejdź do strony przepisu, który chcesz zapisać.",
+        link(state.appUrl, "Otwórz bibliotekę", "secondary"))
+    case "needsSetup":
+      return panel("Połącz bibliotekę", "Dodaj token GitHub w ustawieniach, aby zapisywać przepisy.",
+        button("options", "Otwórz ustawienia"))
+    case "ready":
+      return preview(state.parsed, state.exists)
+    case "saving": {
+      const image = state.step === "image"
+      return panel("Zapisywanie przepisu", image ? "Przesyłanie zdjęcia…" : "Zapisywanie przepisu w bibliotece…",
+        '<progress max="2" value="' + (image ? 1 : 2) + '" aria-label="Etap zapisu"></progress>')
+    }
+    case "saved":
+      return panel("Przepis zapisany", "", link(state.appUrl, "Otwórz w aplikacji"),
+        '<span class="state-icon" aria-hidden="true">✓</span>')
+    case "error":
+      return panel("Nie udało się " + (state.duringSave ? "zapisać przepisu" : "otworzyć przepisu"),
+        escape(state.message), state.retryable ? button("retry", "Spróbuj ponownie") : button("options", "Otwórz ustawienia"))
+  }
+}
+
+function runPopup(root) {
+  let state
+
+  async function transition(event) {
+    const show = next => {
+      state = next
+      root.innerHTML = render(state)
+    }
+    if (event === "options") {
+      await chrome.runtime.openOptionsPage()
+      return
+    }
+    if (event === "retry" && (state?.type !== "error" || !state.retryable)) return
+    const capture = event === "save" && state?.type === "ready" ? state :
+      event === "retry" && state?.type === "error" ? state.capture : null
+    if (!capture && !["start", "retry"].includes(event)) return
+    try {
+      if (capture) {
+        const { parsed, appUrl, client } = capture
+        const setStep = step => show({ type: "saving", step })
+        setStep(parsed.imageUrl ? "image" : "recipe")
+        await client.saveRecipe(parsed, setStep)
+        const recipeUrl = new URL(appUrl)
+        recipeUrl.hash = "/r/" + parsed.recipe.id
+        show({ type: "saved", appUrl: recipeUrl.href })
+        return
+      }
+
+      show({ type: "checking" })
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+      const settings = await readSettings()
+      if (!globalThis.Cookidoo.recipeLocation(tab?.url)) {
+        const appUrl = URL.parse(settings.appUrl)?.href ?? defaults.appUrl
+        show({ type: "notRecipe", appUrl: /^https?:\/\//.test(appUrl) ? appUrl : defaults.appUrl })
+        return
+      }
+      if (!settings.token?.trim()) {
+        show({ type: "needsSetup" })
+        return
+      }
+      const config = normalizeSettings(settings)
+      const [{ result: parsed } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, files: ["parse.js"]
+      })
+      if (!parsed?.recipe) throw new Error(parsed?.error ?? "Odśwież stronę Cookidoo i spróbuj ponownie.")
+      const client = createGitHub(config)
+      const exists = Boolean(await client.getFile("recipes/" + parsed.recipe.id + ".json"))
+      show({ type: "ready", parsed, exists, appUrl: config.appUrl, client })
+    } catch (error) {
+      const message = error instanceof TypeError
+        ? "Sprawdź połączenie z internetem i spróbuj ponownie."
+        : error.message || "Wystąpił nieoczekiwany błąd."
+      show({ type: "error", message, retryable: ![401, 403, 404].includes(error.status), duringSave: Boolean(capture), capture })
+    }
+  }
+
+  root.addEventListener("click", event => {
+    const action = event.target.closest("[data-action]")?.dataset.action
+    if (action) void transition(action)
+  })
+  root.addEventListener("error", event => {
+    if (event.target.matches(".recipe-photo img")) event.target.remove()
+  }, true)
+  void transition("start")
+}
+
+if (typeof document !== "undefined") runPopup(document.querySelector("#popup-state"))

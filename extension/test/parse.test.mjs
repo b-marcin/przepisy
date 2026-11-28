@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+import test from "node:test"
+import vm from "node:vm"
+import { parseHTML } from "linkedom"
+import parser from "../parse.js"
+
+const { parseCookidoo, parseSetting, recipeLocation } = parser
+const fixture = name => readFileSync(new URL("../../fixtures/cookidoo/" + name, import.meta.url), "utf8")
+const html = fixture("r111569.html")
+const expected = JSON.parse(fixture("r111569.expected.json"))
+const url = expected.recipe.source.url
+const fixtureDocument = () => parseHTML(html).document
+
+test("the logged-in Cookidoo fixture matches the recipe contract exactly", () => {
+  const actual = parseCookidoo(fixtureDocument(), url + "?tracking=1#ingredients-section")
+  const timestamp = actual.recipe.source.capturedAt
+  assert.equal(new Date(timestamp).toISOString(), timestamp)
+  expected.recipe.source.capturedAt = timestamp
+  assert.deepEqual(actual, expected)
+})
+
+test("the classic script returns a capture on repeated injection in the same world", () => {
+  const code = readFileSync(new URL("../parse.js", import.meta.url), "utf8")
+  const context = vm.createContext({ document: fixtureDocument(), location: { href: url }, URL })
+  const script = new vm.Script(code)
+  assert.equal(script.runInContext(context).recipe.id, "r111569")
+  assert.equal(script.runInContext(context).recipe.id, "r111569")
+})
+
+const settings = [
+  ["PL", "6 min/70°C/obr. 1", 360, "70°C", "1"],
+  ["PL hours and minutes", "1 godz. 5 min", 3900, null, null],
+  ["PL seconds and fractions", "30 sek./obr. 5,5", 30, null, "5.5"],
+  ["EN", "20 sec/Varoma/speed 5.5", 20, "Varoma", "5.5"],
+  ["EN compact", "1 h 30 s/speed 10", 3630, null, "10"],
+  ["DE", "45 Sek./120 °C/Stufe 2", 45, "120°C", "2"],
+  ["DE hours and minutes", "1 Std. 2 Min.", 3720, null, null],
+  ["range", "9-10 min", 600, null, null],
+  ["range with spaces", "1,5 – 2 min", 120, null, null],
+  ["dough glyph", " Ciasto \ue001/3 min ", 180, null, null, ["e001"], "dough", "Ciasto /3 min"],
+  ["unknown glyphs", "5 s \ue002\u{F0001} /speed 1", 5, null, "1", ["e002", "f0001"], null, "5 s /speed 1"],
+  ["no settings", "do smaku", null, null, null]
+]
+
+for (const [label, input, durationSec, temperature, speed, glyphs = [], mode = null, raw = input] of settings) {
+  test("Thermomix setting: " + label, () => {
+    assert.deepEqual(parseSetting(input), { raw, durationSec, temperature, speed, reverse: false, mode, glyphs })
+  })
+}
+
+test("a trimmed fixture keeps required data and fills absent optional sections", () => {
+  const doc = fixtureDocument()
+  for (const selector of [
+    'meta[property="og:image"]', ".recipe-card__image", "core-rating", ".recipe-card__cook-params",
+    "#serving-size-section", "#difficulty-section", "#devices-and-accessories-section", "#useful-items-section",
+    "#preparation-steps-section", "#tips-section", "#nutrition-section", "#find-similar-dishes-section", "#country-section"
+  ]) doc.querySelector(selector).remove()
+  const { recipe, imageUrl } = parseCookidoo(doc, url)
+  assert.equal(imageUrl, null)
+  assert.equal(recipe.title, expected.recipe.title)
+  assert.deepEqual(recipe.ingredientGroups, expected.recipe.ingredientGroups)
+  assert.deepEqual(recipe.times, { prepMin: null, totalMin: null })
+  for (const field of ["image", "rating", "servings", "difficulty", "nutrition", "country"]) assert.equal(recipe[field], null)
+  for (const field of ["devices", "appliances", "utensils", "stepGroups", "tips", "tags"]) assert.deepEqual(recipe[field], [])
+})
+
+test("headings group lists and inline markup preserves spaces at Thermomix chips", () => {
+  const doc = fixtureDocument()
+  doc.querySelector("#ingredients-section").innerHTML = '<h4 class="recipe-content__title">Składniki</h4>' +
+    '<div class="recipe-content__inner-section"><h5> Ciasto </h5><ul><li>1 jajko</li></ul></div>' +
+    '<h5> Polewa </h5><ul><li>20 g cukru <span class="recipe-ingredient__description">pudru</span></li></ul>'
+  doc.querySelector("#preparation-steps-section").innerHTML = '<h5> Ciasto </h5>' +
+    '<ol><li> <em>Wymieszaj </em><span><nobr>8 sec/speed 2</nobr></span>  dokładnie. </li></ol>'
+  const { recipe } = parseCookidoo(doc, url)
+  assert.deepEqual(recipe.ingredientGroups, [
+    { title: "Ciasto", items: [{ text: "1 jajko", note: null }] },
+    { title: "Polewa", items: [{ text: "20 g cukru", note: "pudru" }] }
+  ])
+  assert.deepEqual(recipe.stepGroups, [{
+    title: "Ciasto", steps: [{ segments: [
+      { kind: "text", text: "Wymieszaj " }, { kind: "tm", setting: parseSetting("8 sec/speed 2") },
+      { kind: "text", text: " dokładnie." }
+    ] }]
+  }])
+})
+
+test("missing title and missing ingredients return specific failures", () => {
+  const doc = fixtureDocument()
+  doc.querySelector("#ingredients-section").remove()
+  assert.match(parseCookidoo(doc, url).error, /składników/)
+  doc.querySelector(".recipe-card__name").remove()
+  doc.querySelector('meta[property="og:title"]').remove()
+  assert.match(parseCookidoo(doc, url).error, /tytułu/)
+})
+
+test("Cookidoo recipe routes accept regional domains and reject other tabs", () => {
+  assert.equal(recipeLocation("https://cookidoo.com.au/recipes/recipe/en-AU/r42/").id, "r42")
+  assert.equal(recipeLocation("https://cookidoo.de/search/de"), null)
+  assert.equal(recipeLocation("https://other.example/recipes/recipe/pl/r42"), null)
+  assert.equal(recipeLocation("https://cookidoo.pl.example/recipes/recipe/pl/r42"), null)
+})
