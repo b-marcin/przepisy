@@ -1,5 +1,6 @@
 import { clear, delMany, get, getMany, keys, set, setMany } from 'idb-keyval'
 import type { ListId, Profile, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
+import { categoriesFile, parseCategories } from './categories'
 import { blobKey, database } from './library-cache'
 import { PhotoLoader } from './photo-loader'
 import { isAuthError, RateLimitError, type LibrarySource, type Snapshot, type TreeSnapshot, type Write } from './source'
@@ -19,6 +20,7 @@ interface Catalogue {
   snapshot: Snapshot
   recipes: Recipe[]
   profiles: Profile[] | null
+  categories: ReturnType<typeof parseCategories>
   users: Map<ProfileId, Record<string, UserData>>
   lists: Map<ProfileId, RecipeList[]>
   images: Record<string, Blob>
@@ -34,7 +36,7 @@ interface LibraryState {
 
 interface StoredLibrary {
   snapshot: Snapshot | undefined
-  tree?: TreeSnapshot
+  treeWithCategories?: TreeSnapshot
   outbox: Map<string, Write>
 }
 
@@ -164,13 +166,16 @@ export class LibraryStore {
 
   private async readCatalogue(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
     const profileSha = snapshot[profileFile]
+    const categorySha = snapshot[categoriesFile]
     const files = Object.entries(snapshot)
     const recipeFiles = files.filter(([path]) => recipeFile.test(path))
     const core = await this.readJson([
       ...(profileSha ? [{ sha: profileSha, parse: parsedOrNull(parseProfiles) }] : []),
+      ...(categorySha ? [{ sha: categorySha, parse: parsedOrNull((value) => value) }] : []),
       ...recipeFiles.map(([, sha]) => ({ sha, parse: JSON.parse })),
     ], allowFetch)
     const configuration = core.get(profileSha) as ReturnType<typeof parseProfiles>
+    const categories = parseCategories(core.get(categorySha))
     const recipes = recipeFiles.map(([, sha]) => core.get(sha) as Recipe)
     const profiles = configuration?.profiles ?? null
     const own = profiles?.find(({ id }) => id === this.state.deviceId)
@@ -182,7 +187,7 @@ export class LibraryStore {
     const users = new Map<ProfileId, Record<string, UserData>>()
     const lists = new Map<ProfileId, RecipeList[]>()
     for (const [path, sha] of files) {
-      if (path === profileFile || path.startsWith('images/') || recipeFile.test(path)) scoped[path] = sha
+      if (path === profileFile || path === categoriesFile || path.startsWith('images/') || recipeFile.test(path)) scoped[path] = sha
       const match = /^(profiles\/[^/]+\/)(user|lists)\/([^/]+)\.json$/.exec(path)
       const profile = match && allowed.get(match[1])
       if (!match || !profile) continue
@@ -205,7 +210,7 @@ export class LibraryStore {
     }
     const values = await this.readJson(reads, allowFetch)
     reads.forEach(({ sha, use }) => use(values.get(sha)))
-    return { snapshot: scoped, profiles, recipes, users, lists, images: {} }
+    return { snapshot: scoped, profiles, recipes, categories, users, lists, images: {} }
   }
 
   requestPhoto(image: RecipeImage): () => void {
@@ -217,7 +222,8 @@ export class LibraryStore {
       const saved = await get<StoredLibrary>(this.namespace, database)
       if (!saved) return
       this.publish({ outbox: saved.outbox })
-      this.tree = saved.tree
+      // A 304 would reuse the old tree, which omitted categories.json.
+      this.tree = saved.treeWithCategories
       const catalogue = saved.snapshot && await this.readCatalogue(saved.snapshot, false).catch(() => null)
       if (!catalogue) return
       await this.photos.readCachedImages(catalogue)
@@ -229,7 +235,7 @@ export class LibraryStore {
   private persist() {
     const saved: StoredLibrary = {
       snapshot: this.state.catalogue?.snapshot,
-      tree: this.tree,
+      treeWithCategories: this.tree,
       outbox: new Map(this.state.outbox),
     }
     const write = this.persistence.then(() => set(this.namespace, saved, database))

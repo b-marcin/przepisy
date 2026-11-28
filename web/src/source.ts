@@ -1,4 +1,5 @@
 import type { RecipeList, UserData } from '../../shared/recipe'
+import { categoriesFile } from './categories'
 import { mapLimited } from './map-limited'
 
 export type Snapshot = Record<string, string>
@@ -109,7 +110,7 @@ export class GitHubSource implements LibrarySource {
       await response.json()
     if (result.truncated) throw new Error('Lista plików z GitHuba jest niepełna.')
     const files = Object.fromEntries(result.tree.filter(
-      ({ type, path }) => type === 'blob' && (/^(recipes|images|profiles)\//.test(path) || path === 'profiles.json'),
+      ({ type, path }) => type === 'blob' && (/^(recipes|images|profiles)\//.test(path) || path === 'profiles.json' || path === categoriesFile),
     ).map(({ path, sha }) => [path, sha]))
     return { files, etag: response.headers.get('etag') ?? undefined }
   }

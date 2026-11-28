@@ -3,6 +3,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { categories } from '../../shared/categories'
 import type { Recipe } from '../../shared/recipe'
 
 const ingredientPng = fileURLToPath(new URL('./ingredient.png', import.meta.url))
@@ -19,6 +20,125 @@ const picture = async (page: Page, info: TestInfo, state: string, fullPage = tru
 const recipeList = (page: Page) => page.getByRole('list', { name: 'Przepisy', exact: true }).getByRole('listitem')
 const search = (page: Page) => page.getByRole('searchbox', { name: 'Szukaj przepisów' })
 const noOverflow = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
+
+test('filtruje bibliotekę według kategorii i otwiera ją z kategorii przepisu', async ({ page }, info) => {
+  await adminDevice(page)
+  await page.goto('./#/')
+  const titles = recipeList(page).locator('h2')
+  await expect(titles).toHaveCount(3)
+
+  const trigger = page.getByRole('button', { name: /^Kategoria/ })
+  const popup = page.getByRole('dialog', { name: 'Filtr kategorii' })
+  const pasta = popup.getByRole('button', { name: 'Makarony i dania z ryżu 1' })
+  const bread = popup.getByRole('button', { name: 'Pieczywo 1' })
+  await trigger.focus()
+  await page.keyboard.press('Enter')
+  await expect(pasta).toBeFocused()
+  await expect(popup.getByRole('button')).toHaveText([
+    'Makarony i dania z ryżu 1', 'Dania główne – mięsne 1', 'Wypieki – słodkie 1', 'Pieczywo 1',
+  ])
+  await noOverflow(page)
+  await picture(page, info, 'library-category-options', false)
+
+  await bread.click()
+  await expect(popup).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(trigger).toHaveAccessibleName('Kategoria · 1')
+  await expect(titles).toHaveText([/chleb żytni/])
+  await picture(page, info, 'library-category', false)
+
+  await recipeList(page).getByRole('link').click()
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('chleb żytni')
+  await page.getByRole('link', { name: 'Biblioteka' }).click()
+  await expect(titles).toHaveText([/chleb żytni/])
+  await expect(trigger).toHaveAccessibleName('Kategoria · 1')
+
+  await trigger.click()
+  await expect(bread).toHaveAttribute('aria-pressed', 'true')
+  await pasta.click()
+  await expect(trigger).toHaveAccessibleName('Kategoria · 2')
+  await expect(titles).toHaveCount(2)
+  await expect(titles.filter({ hasText: 'Steamed chicken with vegetables and rice' })).toBeVisible()
+  await expect(titles.filter({ hasText: 'chleb żytni' })).toBeVisible()
+
+  const time = page.getByRole('button', { name: 'Do 60 min' })
+  await time.click()
+  await expect(titles).toHaveText(['Steamed chicken with vegetables and rice'])
+  await search(page).fill('pieczywo')
+  await expect(page.getByRole('heading', { name: 'Brak wyników' })).toBeVisible()
+  await page.getByRole('button', { name: 'Wyczyść filtry' }).click()
+  await expect(titles).toHaveCount(3)
+  await expect(trigger).toHaveAccessibleName('Kategoria')
+  await expect(search(page)).toHaveValue('')
+  await expect(time).toHaveAttribute('aria-pressed', 'false')
+
+  await search(page).fill('pieczywo')
+  await expect(titles).toHaveText([/chleb żytni/])
+  await search(page).fill('dania glowne miesne')
+  await expect(titles).toHaveText(['Steamed chicken with vegetables and rice'])
+  await recipeList(page).getByRole('link').click()
+  const chips = page.getByRole('list', { name: 'Kategorie' }).getByRole('button')
+  await expect(chips).toHaveText(['Makarony i dania z ryżu', 'Dania główne – mięsne'])
+  await noOverflow(page)
+  await picture(page, info, 'recipe-categories', false)
+  await chips.getByText('Makarony i dania z ryżu').click()
+  await expect(page).toHaveURL(/#\/$/)
+  await expect(titles).toHaveText(['Steamed chicken with vegetables and rice'])
+  await expect(trigger).toHaveAccessibleName('Kategoria · 1')
+  await expect(search(page)).toHaveValue('')
+  await trigger.click()
+  await expect(pasta).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('przewija wszystkie kategorie w obrębie okna filtra', async ({ page }) => {
+  await adminDevice(page)
+  await page.route('**/__fixtures/snapshot', async (route) => {
+    const upstream = await route.fetch()
+    await route.fulfill({ response: upstream, json: { ...await upstream.json(), 'categories.json': 'all-categories' } })
+  })
+  await page.route('**/__fixtures/blob/all-categories', (route) => route.fulfill({ json: {
+    schema: 1, recipes: {
+      r900001: categories.map(({ id }) => id),
+      r900002: ['VrkNavCategory-RPF-014', 'VrkNavCategory-RPF-014', 'not-a-category'],
+    },
+  } }))
+  await page.goto('./#/')
+  await page.getByRole('button', { name: 'Kategoria', exact: true }).click()
+  const popup = page.getByRole('dialog', { name: 'Filtr kategorii' })
+  await expect(popup.getByRole('button')).toHaveCount(20)
+  await expect(popup.getByRole('button', { name: 'Pieczywo 2' })).toHaveCount(1)
+  expect(await popup.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+  const box = await popup.boundingBox()
+  if (!box) throw new Error('Category popover is missing')
+  expect(box.y).toBeGreaterThanOrEqual(0)
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height)
+  await noOverflow(page)
+
+  await popup.getByRole('button', { name: 'Przystawki i sałatki 1' }).focus()
+  await page.keyboard.press('ArrowUp')
+  const last = popup.getByRole('button', { name: 'Pełne menu 1' })
+  await expect(last).toBeFocused()
+  await expect(last).toBeInViewport()
+  await page.keyboard.press('Space')
+  await expect(popup).toBeHidden()
+  await expect(recipeList(page).locator('h2')).toHaveText(['Steamed chicken with vegetables and rice'])
+})
+
+test('otwiera bibliotekę bez pliku kategorii', async ({ page }) => {
+  await adminDevice(page)
+  await page.route('**/__fixtures/snapshot', async (route) => {
+    const upstream = await route.fetch()
+    const files = await upstream.json()
+    delete files['categories.json']
+    await route.fulfill({ response: upstream, json: files })
+  })
+  await page.goto('./#/')
+  await expect(recipeList(page)).toHaveCount(3)
+  await expect(page.getByRole('button', { name: /^Kategoria/ })).toHaveCount(0)
+  await page.goto('./#/r/r900002')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('chleb żytni')
+  await expect(page.getByRole('list', { name: 'Kategorie' })).toHaveCount(0)
+})
 
 test('filtruje bibliotekę według trudności', async ({ page }, info) => {
   await adminDevice(page)
