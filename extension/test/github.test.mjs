@@ -94,3 +94,55 @@ test("connection check distinguishes an invalid token from an inaccessible repo"
   await client.checkConnection()
   assert.equal(fetch.mock.calls[0].arguments[0], "https://api.github.com/repos/owner/recipes")
 })
+
+const encodedFile = (sha, data) => json({
+  sha, encoding: "base64", content: Buffer.from(JSON.stringify(data)).toString("base64").replace(/.{20}/g, "$&\n")
+})
+
+test("readJson decodes GitHub's wrapped base64 as UTF-8 and handles missing files", async () => {
+  const data = { title: "Żurek – Łódź" }
+  const responses = [encodedFile("sha", data), status(404), status(403)]
+  const github = createGitHub(config, { fetch: async () => responses.shift() })
+  assert.deepEqual(await github.readJson("fixture.json"), { sha: "sha", data })
+  assert.equal(await github.readJson("absent.json"), null)
+  await assert.rejects(github.readJson("forbidden.json"), { status: 403 })
+})
+
+test("saveCategories re-merges against the newest file on 409 and 422", async () => {
+  for (const conflict of [409, 422]) {
+    const found = new Map([["r9", []], ["r10", ["B", "A"]]])
+    const responses = [status(404), status(conflict), encodedFile("new-sha", {
+      schema: 1, recipes: { r2: ["concurrent"], r9: [] }
+    }), status(200)]
+    const writes = []
+    const github = createGitHub(config, { fetch: async (url, init) => {
+      assert.match(url, /\/contents\/categories\.json$/)
+      if (init.method === "PUT") writes.push(JSON.parse(init.body))
+      return responses.shift()
+    } })
+    assert.equal(await github.saveCategories(found), 1)
+    assert.equal(responses.length, 0)
+    assert.equal(writes[0].sha, undefined)
+    assert.equal(writes[0].message, "Zaktualizuj kategorie (2)")
+    assert.equal(writes[1].sha, "new-sha")
+    assert.equal(writes[1].message, "Zaktualizuj kategorie (1)")
+    assert.equal(Buffer.from(writes[1].content, "base64").toString("utf8"),
+      JSON.stringify({ schema: 1, recipes: { r10: ["A", "B"], r2: ["concurrent"], r9: [] } }, null, 2) + "\n")
+  }
+})
+
+test("saveCategories stops after one conflict retry or skips it if already up to date", async () => {
+  const found = new Map([["r9", []]])
+  const file = recipes => encodedFile("sha", { schema: 1, recipes })
+  for (const concurrent of [false, true]) {
+    const responses = [file({}), status(409), file(concurrent ? { r9: [] } : {})]
+    if (!concurrent) responses.push(status(422))
+    const github = createGitHub(config, { fetch: async () => {
+      assert.ok(responses.length)
+      return responses.shift()
+    } })
+    if (concurrent) assert.equal(await github.saveCategories(found), 0)
+    else await assert.rejects(github.saveCategories(found), { status: 422 })
+    assert.equal(responses.length, 0)
+  }
+})

@@ -1,22 +1,17 @@
 import { normalizeSettings, readSettings } from "./settings.js"
 import { createGitHub, fetchPhoto } from "./github.js"
-import { AlgoliaError, createSearchClient, planSearch, searchRecipes } from "./bulk-search.js"
+import { AlgoliaError, planSearch, searchRecipes } from "./bulk-search.js"
+import { CookidooTabError, createTabSearchClient, inCookidooTab } from "./cookidoo-tab.js"
+import { lookupCategories, missingIds, syncCategories } from "./categories.js"
 import { runCapture } from "./bulk-run.js"
-import { clock, render, renderPreview, renderRunningSummary, renderRunRow } from "./bulk-view.js"
+import { categoryStatus, clock, isSaved, render, renderPreview, renderRunningSummary, renderRunRow } from "./bulk-view.js"
 
 export { render }
 
 const initial = { rating: 4.6, reviews: 1000, overwrite: false }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-class CookidooTabError extends Error {
-  constructor() {
-    super("Karta Cookidoo została zamknięta lub opuściła wyniki wyszukiwania.")
-    this.name = "CookidooTabError"
-  }
-}
-
-function runPage(root) {
+export function runPage(root) {
   const tab = new URL(location.href).searchParams.get("tab")
   const tabId = /^\d+$/.test(tab ?? "") ? Number(tab) : -1
   let state
@@ -29,6 +24,7 @@ function runPage(root) {
   let debounce
   let stopping = false
   let queue
+  let categories
 
   function show(next, changed = []) {
     const previous = state?.type
@@ -51,10 +47,10 @@ function runPage(root) {
     heading.focus({ preventScroll: true })
   }
 
-  function failed(error, rows) {
+  function failed(error, rows, categoryMessage) {
     const tabGone = error instanceof CookidooTabError
     show(tabGone && !rows ? { type: "tabGone" } : {
-      type: "error", tabGone, rows, message: error.message || "Wystąpił nieoczekiwany błąd.",
+      type: "error", tabGone, rows, categoryMessage, message: error.message || "Wystąpił nieoczekiwany błąd.",
       settings: [401, 403, 404].includes(error.status) || error.name === "SettingsError"
     })
   }
@@ -69,48 +65,7 @@ function runPage(root) {
   async function inTab(operation, args = []) {
     const route = await searchTab()
     try {
-      const [{ result } = {}] = await chrome.scripting.executeScript({
-        target: { tabId }, world: "MAIN",
-        func: async (expected, name, args) => {
-          if (location.origin !== expected.origin || location.pathname.split("/")[2] !== expected.lang ||
-              !location.pathname.startsWith("/search/")) return { moved: true }
-          try {
-            if (name === "capture") return { value: window.__przepisySearch ?? null }
-            if (name === "post") {
-              const [url, request] = args
-              // A Blob keeps the extension's own query out of the page's string-body capture.
-              const body = new Blob([JSON.stringify({ requests: [request] })], { type: "text/plain;charset=UTF-8" })
-              const response = await fetch(url, {
-                method: "POST", body, credentials: "omit", redirect: "error", signal: AbortSignal.timeout(30_000)
-              })
-              const data = await response.json().catch(() => ({}))
-              const result = data.results?.[0]
-              const status = result?.status ?? response.status
-              return { value: { ok: response.ok && status < 400, status, message: result?.message ?? data.message, result } }
-            }
-            if (name === "token") {
-              const response = await fetch("/search/api/subscription/token", {
-                credentials: "include", redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(30_000)
-              })
-              const data = response.ok ? await response.json().catch(() => ({})) : {}
-              return { value: { ok: response.ok, redirected: response.redirected, apiKey: data.apiKey } }
-            }
-            const response = await fetch(args[0], { credentials: "include", signal: AbortSignal.timeout(45_000) })
-            return { value: { status: response.status, finalUrl: response.url, html: response.ok ? await response.text() : "" } }
-          } catch {
-            return { failed: true }
-          }
-        },
-        args: [route, operation, args]
-      })
-      if (result?.moved) throw new CookidooTabError()
-      if (result?.failed) {
-        if (operation === "token") return { ok: false }
-        if (operation === "post") throw new AlgoliaError()
-        throw new Error("Nie udało się połączyć z Cookidoo.")
-      }
-      if (!result) throw new CookidooTabError()
-      return result.value
+      return await inCookidooTab(tabId, route, operation, args)
     } catch (error) {
       await searchTab()
       throw error
@@ -178,20 +133,63 @@ function runPage(root) {
           if (state.type === "running") show({ ...state, rateUntil, time: Date.now() })
         }
       })
-      const post = createSearchClient(captured, { post: (...args) => inTab("post", args), token: () => inTab("token") })
+      const post = createTabSearchClient(inTab, captured)
       search = { request: captured.request, post }
-      const [summary, snapshot, stored] = await Promise.all([
+      const [summary, snapshot, stored, categoryFile] = await Promise.all([
         post(planSearch(captured.request, 0, 1)),
         library ?? github.listLibrary(),
-        chrome.storage.local.get("bulkFilter")
+        chrome.storage.local.get("bulkFilter"),
+        github.readJson("categories.json").catch(() => undefined)
       ])
       if (!Number.isSafeInteger(summary.nbHits) || summary.nbHits < 0) throw new AlgoliaError()
       library = snapshot
+      categories = { missing: null }
+      try {
+        if (categoryFile !== undefined) {
+          categories.missing = missingIds(categoryFile ? categoryFile.data : null, library.ids).length
+        }
+      } catch {}
       const { rating = initial.rating, reviews = initial.reviews } = stored.bulkFilter ?? {}
-      await updatePreview({ ...initial, rating, reviews, query: captured.request.query, total: summary.nbHits, type: "filter" })
+      await updatePreview({
+        ...initial, rating, reviews, categories, query: captured.request.query, total: summary.nbHits, type: "filter"
+      })
     } catch (error) {
       failed(error)
     }
+  }
+
+  async function updateCategories(refresh) {
+    try {
+      const { ids } = await github.listLibrary()
+      const { lookedUp } = await syncCategories({
+        github, libraryIds: ids, refresh,
+        lookup: ids => lookupCategories(ids, { indexName: search.request.indexName, post: search.post })
+      })
+      categories.missing = 0
+      return lookedUp ? "Sprawdzono kategorie dla " + lookedUp.toLocaleString("pl-PL") +
+        (lookedUp === 1 ? " przepisu." : " przepisów.") : "Kategorie są aktualne."
+    } catch {
+      return "Nie udało się uzupełnić kategorii. Spróbuj ponownie."
+    }
+  }
+
+  async function backfillCategories() {
+    if (state.type !== "filter" || categories.busy || categories.missing === 0) return
+    const current = categories
+    function update() {
+      if (state.type !== "filter" || categories !== current) return
+      // Keep the status region in place so assistive technology can announce updates.
+      root.querySelector("[data-category-status]").textContent = categoryStatus(current)
+      const control = root.querySelector('[data-action="categories"]')
+      control.disabled = current.busy
+      control.hidden = current.missing === 0
+      root.querySelector('[data-action="save"]')?.toggleAttribute("disabled", current.busy || !state.pending?.length)
+    }
+    current.busy = true
+    update()
+    current.message = await updateCategories()
+    current.busy = false
+    update()
   }
 
   async function capture(hits) {
@@ -210,8 +208,16 @@ function runPage(root) {
         parse: (html, url) => globalThis.Cookidoo.parseCookidoo(new DOMParser().parseFromString(html, "text/html"), url),
         update: ({ changed, ...progress }) => show({ ...state, ...progress, type: "running", time: Date.now() }, changed)
       })
-      if (result.fatal) failed(result.fatal, result.rows)
-      else show({ ...result, type: "done", appUrl: settings.appUrl })
+      const saved = result.rows.filter(isSaved).map(row => row.id)
+      let categoryMessage
+      if (!result.fatal || saved.length) {
+        const stop = root.querySelector('[data-action="stop"]')
+        if (stop) stop.disabled = true
+        show({ ...state, updatingCategories: true })
+        categoryMessage = await updateCategories(saved)
+      }
+      if (result.fatal) failed(result.fatal, result.rows, categoryMessage)
+      else show({ ...result, type: "done", appUrl: settings.appUrl, categoryMessage })
     } catch (error) {
       failed(error)
     } finally {
@@ -235,7 +241,8 @@ function runPage(root) {
       case "reload": void connect(true); break
       case "connect": void connect(); break
       case "options": void chrome.runtime.openOptionsPage(); break
-      case "save": if (state.pending?.length) void capture(state.pending); break
+      case "save": if (!categories?.busy && state.pending?.length) void capture(state.pending); break
+      case "categories": void backfillCategories(); break
       case "retry": void capture(state.rows.filter(row => row.status === "failed" || (state.type === "error" && row.status === "skipped"))); break
       case "stop":
         stopping = true

@@ -93,17 +93,27 @@ export function createSearchClient(captured, { post, token }) {
   if (url?.protocol !== "https:" || url.port || url.username || url.password ||
       !/^[a-z0-9-]+\.algolia\.net$/i.test(url.hostname) || url.pathname !== "/1/indexes/*/queries") throw new AlgoliaError()
 
-  return async request => {
-    let response = await post(url.href, request)
-    if ([401, 403].includes(response.status)) {
-      const refreshed = await token()
+  let refreshing
+  function refreshKey() {
+    refreshing ??= Promise.resolve().then(token).then(refreshed => {
       if (!refreshed.ok || refreshed.redirected || typeof refreshed.apiKey !== "string" || !refreshed.apiKey) {
         throw new CookidooSessionError()
       }
       url.searchParams.set("x-algolia-api-key", refreshed.apiKey)
+    }).finally(() => { refreshing = null })
+    return refreshing
+  }
+
+  return async request => {
+    if (!url.searchParams.get("x-algolia-api-key")) await refreshKey()
+    const address = url.href
+    let response = await post(address, request)
+    if ([401, 403].includes(response.status)) {
+      if (address === url.href) await refreshKey()
       response = await post(url.href, request)
     }
-    if (response.status === 400 && /offset|pagination|paginating|paginationLimitedTo/i.test(response.message ?? "")) {
+    if (!Array.isArray(request) && response.status === 400 &&
+        /offset|pagination|paginating|paginationLimitedTo/i.test(response.message ?? "")) {
       return { limited: true }
     }
     if (!response.ok) throw new AlgoliaError()
