@@ -4,7 +4,7 @@ import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Users, X } from 'lucide-react'
-import { memo, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { difficultyLevel, minutesLabel, recipeCount, recipeSearch, reviewCount, type DifficultyLevel } from './food'
 import { LibraryStore, userFor, type SyncStatus } from './library-store'
@@ -16,7 +16,7 @@ const syncLabel: Record<SyncStatus['kind'], string> = {
   offline: 'Offline', authError: 'Brak dostępu', error: 'Błąd synchronizacji',
 }
 
-const sorters: Record<string, { label: string; compare: (a: Recipe, b: Recipe, user: (recipe: Recipe) => UserData | undefined) => number }> = {
+const sorters = {
   recent: { label: 'Ostatnio dodane', compare: (a, b) => b.source.capturedAt.localeCompare(a.source.capturedAt) },
   title: { label: 'Alfabetycznie', compare: (a, b) => a.title.localeCompare(b.title, 'pl') },
   cooked: { label: 'Najczęściej gotowane', compare: (a, b, user) => (user(b)?.cookedOn.length ?? 0) - (user(a)?.cookedOn.length ?? 0) },
@@ -25,7 +25,7 @@ const sorters: Record<string, { label: string; compare: (a: Recipe, b: Recipe, u
     if (!a.rating || !b.rating) return Number(Boolean(b.rating)) - Number(Boolean(a.rating))
     return b.rating.value - a.rating.value || (reviewCount(b.rating.count) ?? -1) - (reviewCount(a.rating.count) ?? -1)
   } },
-}
+} satisfies Record<string, { label: string; compare: (a: Recipe, b: Recipe, user: (recipe: Recipe) => UserData | undefined) => number }>
 
 const buckets = [
   { value: '30', label: 'Do 30 min', match: (time: number) => time <= 30 },
@@ -64,16 +64,38 @@ export const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, i
 
 const noRecipes: Recipe[] = []
 
+type LibraryView = {
+  query: string
+  favorite: boolean
+  time: string[]
+  difficulty: DifficultyLevel[]
+  tags: string[]
+  sort: keyof typeof sorters
+}
+
+let view: LibraryView = { query: '', favorite: false, time: [], difficulty: [], tags: [], sort: 'recent' }
+const viewListeners = new Set<() => void>()
+const getView = () => view
+
+function subscribeView(listener: () => void) {
+  viewListeners.add(listener)
+  return () => { viewListeners.delete(listener) }
+}
+
+function updateView(change: Partial<LibraryView>) {
+  view = { ...view, ...change }
+  viewListeners.forEach((listener) => listener())
+}
+
+function isSort(value: unknown): value is LibraryView['sort'] {
+  return typeof value === 'string' && Object.hasOwn(sorters, value)
+}
+
 export function Library({ store }: { store: LibraryStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
-  const [query, setQuery] = useState('')
-  const [favorite, setFavorite] = useState(false)
-  const [time, setTime] = useState<string[]>([])
-  const [difficulty, setDifficulty] = useState<DifficultyLevel[]>([])
+  const { query, favorite, time, difficulty: selectedDifficulty, tags, sort } = useSyncExternalStore(subscribeView, getView)
   const [difficultyOpen, setDifficultyOpen] = useState(false)
-  const [tags, setTags] = useState<string[]>([])
   const [tagsOpen, setTagsOpen] = useState(false)
-  const [sort, setSort] = useState('recent')
   const recipes = state.catalogue?.recipes ?? noRecipes
   const difficultyCounts = useMemo(() => {
     const counts = { easy: 0, medium: 0, advanced: 0 }
@@ -83,9 +105,13 @@ export function Library({ store }: { store: LibraryStore }) {
     }
     return counts
   }, [recipes])
-  if (difficulty.some((level) => difficultyCounts[level] === 0)) {
-    setDifficulty(difficulty.filter((level) => difficultyCounts[level] > 0))
-  }
+  const hasCatalogue = !!state.catalogue
+  const difficulty = useMemo(() => hasCatalogue
+    ? selectedDifficulty.filter((level) => difficultyCounts[level] > 0) : selectedDifficulty,
+  [hasCatalogue, selectedDifficulty, difficultyCounts])
+  useEffect(() => {
+    if (difficulty.length !== selectedDifficulty.length) updateView({ difficulty })
+  }, [difficulty, selectedDifficulty])
   const rankedTags = useMemo(() => {
     const counts = new Map<string, number>()
     for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
@@ -113,15 +139,10 @@ export function Library({ store }: { store: LibraryStore }) {
   const label = syncLabel[status]
   const syncName = warning ? label + '. Otwórz ustawienia'
     : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
-  const clear = () => {
-    setQuery('')
-    setFavorite(false)
-    setTime([])
-    setTags([])
-    setDifficulty([])
-  }
-  const toggleTag = (tag: string, pressed: boolean) => setTags((current) =>
-    pressed ? [...new Set([...current, tag])] : current.filter((selected) => selected !== tag))
+  const clear = () => updateView({ query: '', favorite: false, time: [], tags: [], difficulty: [] })
+  const toggleTag = (tag: string, pressed: boolean) => updateView({
+    tags: pressed ? [...new Set([...view.tags, tag])] : view.tags.filter((selected) => selected !== tag),
+  })
 
   return <>
     <Header library store={store} />
@@ -156,8 +177,8 @@ export function Library({ store }: { store: LibraryStore }) {
           <div className="search-sort">
             <div className="search-field">
               <Search size={19} aria-hidden="true" />
-              <input type="search" aria-label="Szukaj przepisów" placeholder="Szukaj w bibliotece" value={query} onChange={(event) => setQuery(event.target.value)} />
-              {query && <button className="button icon-button quiet" aria-label="Wyczyść wyszukiwanie" onClick={() => setQuery('')}><X size={17} /></button>}
+              <input type="search" aria-label="Szukaj przepisów" placeholder="Szukaj w bibliotece" value={query} onChange={(event) => updateView({ query: event.target.value })} />
+              {query && <button className="button icon-button quiet" aria-label="Wyczyść wyszukiwanie" onClick={() => updateView({ query: '' })}><X size={17} /></button>}
             </div>
             <Menu.Root>
               <Menu.Trigger className="button secondary sort-trigger" aria-label={'Sortuj: ' + sorters[sort].label}>
@@ -165,7 +186,7 @@ export function Library({ store }: { store: LibraryStore }) {
               </Menu.Trigger>
               <Menu.Portal><Menu.Positioner align="end" sideOffset={6} className="floating">
                 <Menu.Popup className="popover">
-                  <Menu.RadioGroup value={sort} onValueChange={(value) => setSort(String(value))}>
+                  <Menu.RadioGroup value={sort} onValueChange={(value) => { if (isSort(value)) updateView({ sort: value }) }}>
                     {Object.entries(sorters).map(([value, { label }]) => <Menu.RadioItem key={value} value={value} className="menu-item" closeOnClick>
                       {label}<Menu.RadioItemIndicator><Check size={16} /></Menu.RadioItemIndicator>
                     </Menu.RadioItem>)}
@@ -175,7 +196,7 @@ export function Library({ store }: { store: LibraryStore }) {
             </Menu.Root>
           </div>
           <div className="filter-row">
-            <Toggle pressed={favorite} onPressedChange={setFavorite} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
+            <Toggle pressed={favorite} onPressedChange={(value) => updateView({ favorite: value })} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
             {Object.values(difficultyCounts).some(Boolean) && <Popover.Root open={difficultyOpen} onOpenChange={setDifficultyOpen}>
               <Popover.Trigger className="chip" data-filter-active={difficulty.length > 0 || undefined}>
                 <span className="tabular-nums">Trudność{difficulty.length > 0 && ' · ' + difficulty.length}</span>
@@ -184,7 +205,7 @@ export function Library({ store }: { store: LibraryStore }) {
               <Popover.Portal><Popover.Positioner align="start" sideOffset={6} className="floating">
                 <Popover.Popup className="popover difficulty-popover" aria-label="Filtr trudności">
                   <ToggleGroup multiple orientation="vertical" value={difficulty} onValueChange={(value) => {
-                    setDifficulty(value)
+                    updateView({ difficulty: value })
                     setDifficultyOpen(false)
                   }} aria-label="Trudność" className="difficulty-options">
                     {difficulties.filter(({ level }) => difficultyCounts[level] > 0).map(({ level, label }) => (
@@ -196,7 +217,7 @@ export function Library({ store }: { store: LibraryStore }) {
                 </Popover.Popup>
               </Popover.Positioner></Popover.Portal>
             </Popover.Root>}
-            <ToggleGroup value={time} onValueChange={setTime} aria-label="Czas całkowity" className="filters">
+            <ToggleGroup value={time} onValueChange={(value) => updateView({ time: value })} aria-label="Czas całkowity" className="filters">
               {buckets.map(({ value, label, description }) => <Toggle key={value} value={value} className="chip" title={description}>{label}</Toggle>)}
             </ToggleGroup>
             {rankedTags.length > 0 && <div className="filters" role="group" aria-label="Tagi">

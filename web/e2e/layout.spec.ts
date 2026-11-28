@@ -1,8 +1,7 @@
-import { adminDevice, profileSnapshot } from './profiles-support'
+import { adminDevice } from './profiles-support'
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { bulkLibrary } from './bulk-support'
 
 test('układ biblioteki w trzech szerokościach przeglądu wizualnego', async ({ page }) => {
   await adminDevice(page)
@@ -31,26 +30,8 @@ test('układ biblioteki w trzech szerokościach przeglądu wizualnego', async ({
 })
 
 test('wyszukiwanie i sortowanie przy 300 przepisach', async ({ page }) => {
-  await adminDevice(page)
-  const fixture = JSON.parse(readFileSync(new URL('../../fixtures/data/recipes/r900001.json', import.meta.url), 'utf8'))
-  const imagePath = 'images/bulk.png'
-  const recipes = Array.from({ length: 300 }, (_, index) => ({
-    ...fixture,
-    id: 'r' + (800000 + index),
-    source: { ...fixture.source, capturedAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() },
-    title: index === 137 ? 'Żur świąteczny' : 'Przepis ' + (index + 1),
-    image: { path: imagePath, mime: 'image/png', width: 32, height: 32 },
-    rating: index === 137 ? { value: 4.9, count: '2.8K' } : index === 199
-      ? { value: 4.9, count: '59' } : index === 299 ? null : { value: 4.1, count: '1.2M' },
-  }))
-  const snapshot = Object.fromEntries(recipes.map(({ id }, index) => ['recipes/' + id + '.json', 'bulk-recipe-' + index]))
-  const image = fileURLToPath(new URL('./ingredient.png', import.meta.url))
+  await bulkLibrary(page)
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { ...snapshot, ...profileSnapshot, [imagePath]: 'bulk-image' } }))
-  await page.route(/\/__fixtures\/blob\/bulk-/, (route) => {
-    const sha = route.request().url().split('/').at(-1) ?? ''
-    return sha === 'bulk-image' ? route.fulfill({ path: image }) : route.fulfill({ json: recipes[Number(sha.slice('bulk-recipe-'.length))] })
-  })
 
   await page.goto('./#/')
   const cards = page.getByRole('list', { name: 'Przepisy', exact: true }).getByRole('listitem')
