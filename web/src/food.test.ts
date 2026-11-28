@@ -1,26 +1,46 @@
 ﻿import { describe, expect, it } from 'vitest'
 import type { Recipe, RecipeId, Step } from '../../shared/recipe'
-import { detectDurations, matchesIngredient, matchesRecipe, normalize, recipeCount } from './food'
+import { detectDurations, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
 
 const recipe: Recipe = {
   schema: 1, id: 'r1' as RecipeId, source: { site: 'cookidoo', url: '', capturedAt: '' },
   lang: 'pl', title: 'Żurek śląski', image: null, rating: null, times: { prepMin: null, totalMin: null },
   servings: null, difficulty: null, country: null, devices: [], appliances: [], utensils: [],
-  ingredientGroups: [{ title: null, items: [{ text: '100 g mąki żytniej', note: 'pełnoziarnistej' }] }],
+  ingredientGroups: [{ title: null, items: [{ text: '100 g mąki żytniej', note: 'pełnoziarnistej', icon: null }] }],
   stepGroups: [], tips: [], nutrition: null, tags: ['Wielkanoc'],
 }
 
 describe('biblioteka', () => {
   it('szuka w tytule, składnikach i tagach bez uwzględniania wielkości liter i znaków diakrytycznych', () => {
     expect(normalize('ŻÓŁĆ')).toBe('zolc')
-    expect(matchesRecipe(recipe, ' ZuReK SLASKI ')).toBe(true)
-    expect(matchesRecipe(recipe, 'zytniej PELNOZIARNISTEJ wielkanoc')).toBe(true)
-    expect(matchesRecipe(recipe, 'żurek marchew')).toBe(false)
+    expect(recipeSearch(' ZuReK SLASKI ')(recipe)).toBe(true)
+    expect(recipeSearch('zytniej PELNOZIARNISTEJ wielkanoc')(recipe)).toBe(true)
+    expect(recipeSearch('żurek marchew')(recipe)).toBe(false)
   })
 
   it.each([[0, '0 przepisów'], [1, '1 przepis'], [2, '2 przepisy'], [5, '5 przepisów'], [12, '12 przepisów'], [22, '22 przepisy']])(
     'odmienia liczbę %i', (count, expected) => expect(recipeCount(count)).toBe(expected),
   )
+})
+
+describe('ocena Cookidoo', () => {
+  it.each([
+    ['2.8K', 2800], ['1.2M', 1200000], ['59', 59], ['1,234', 1234], [' 2,8 k ', 2800],
+    ['0', 0], ['1,23', null], ['-1', null], ['', null], ['garbage', null], ['9007199254740992', null],
+  ])('odczytuje %j jako %j', (label, count) => expect(reviewCount(label)).toBe(count))
+
+  it('używa przecinka dziesiętnego', () => expect(ratingLabel(4.6)).toBe('4,6'))
+
+  it.each([
+    [0, '0 ocen'], [1, '1 ocena'], [2, '2 oceny'], [4, '4 oceny'], [5, '5 ocen'],
+    [12, '12 ocen'], [14, '14 ocen'], [22, '22 oceny'], [24, '24 oceny'],
+    [1000, '1 tys. ocen'], [2800, '2,8 tys. ocen'], [1200000, '1,2 mln ocen'],
+  ])('odmienia %i', (count, label) => expect(reviewLabel(count).replace(/\s/gu, ' ')).toBe(label))
+
+  it('pomija skrót lub rzeczownik według potrzeb widoku', () => {
+    expect(reviewLabel(2800, { compact: false })).toBe('2800 ocen')
+    expect(reviewLabel(2800, { noun: false }).replace(/\s/gu, ' ')).toBe('2,8 tys.')
+  })
 })
 
 describe('gotowanie', () => {
@@ -44,7 +64,7 @@ describe('gotowanie', () => {
     ['110 g masła, niesolonego', 'Dodać miód.', false],
   ])('dopasowuje %s do „%s”', (text, stepText, expected) => {
     const step: Step = { segments: [{ kind: 'text', text: stepText }] }
-    expect(matchesIngredient({ text, note: null }, step)).toBe(expected)
+    expect(matchesIngredient({ text, note: null, icon: null }, step)).toBe(expected)
   })
 })
 

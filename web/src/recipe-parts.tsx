@@ -21,10 +21,24 @@ export function useChecklist(id: Recipe['id']) {
     write(value ? [...checked, id] : checked.filter((item) => item !== id)), reset: () => write([]) }
 }
 
+const smallIngredientImage = '/t_web_ingredient_48x48/'
+const largeIngredientImage = '/t_web_shared_recipe_221x240/'
+
+function IngredientPicture({ icon }: { icon?: string | null }) {
+  const srcSet = icon?.includes(smallIngredientImage)
+    ? icon + ' 1x, ' + icon.replace(smallIngredientImage, largeIngredientImage) + ' 3x'
+    : undefined
+  return <span className="ingredient-picture" aria-hidden="true">
+    {icon && <img key={icon} src={icon} srcSet={srcSet} alt="" width={32} height={32} loading="lazy" decoding="async"
+      referrerPolicy="no-referrer" onError={(event) => { event.currentTarget.hidden = true }} />}
+  </span>
+}
+
 export function Ingredients({ recipe, checklist, step }: {
   recipe: Recipe; checklist: ReturnType<typeof useChecklist>; step?: Step
 }) {
   const count = recipe.ingredientGroups.reduce((sum, { items }) => sum + items.length, 0)
+  const hasPictures = recipe.ingredientGroups.some(({ items }) => items.some(({ icon }) => Boolean(icon)))
   const selected = recipe.ingredientGroups.reduce((sum, { items }, group) =>
     sum + items.filter((_, index) => checklist.checked.includes(group + ':' + index)).length, 0)
   return <>
@@ -46,6 +60,7 @@ export function Ingredients({ recipe, checklist, step }: {
                 className="checkbox" aria-labelledby={label}>
                 <Checkbox.Indicator><Check size={14} strokeWidth={2.5} /></Checkbox.Indicator>
               </Checkbox.Root>
+              {hasPictures && <IngredientPicture icon={ingredient.icon} />}
               <span>{ingredient.text}{ingredient.note && <small>{ingredient.note}</small>}</span>
             </label>
           </li>

@@ -7,7 +7,7 @@ import { minutesLabel } from './food'
 import { LibraryStore, userFor } from './library-store'
 import { Ingredients, StepContent, useChecklist } from './recipe-parts'
 import { cookHref } from './router'
-import { Header, RecipePhoto } from './ui'
+import { CookidooRating, Header, RecipePhoto } from './ui'
 
 const ratings: NonNullable<UserData['rating']>[] = [1, 2, 3, 4, 5]
 
@@ -71,6 +71,7 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
         <div className="hero-info">
           <h1 className="recipe-title" lang={recipe.lang}>{recipe.title}</h1>
           <ul className="recipe-facts tabular-nums">
+            {recipe.rating && <li><CookidooRating rating={recipe.rating} detailed /></li>}
             {recipe.times.prepMin !== null && <li><Timer size={18} aria-hidden="true" /> Przygotowanie {minutesLabel(recipe.times.prepMin)}</li>}
             {recipe.times.totalMin !== null && <li><Clock3 size={18} aria-hidden="true" /> Razem {minutesLabel(recipe.times.totalMin)}</li>}
             {recipe.servings && <li lang={recipe.lang}><Users size={18} aria-hidden="true" /> {recipe.servings.amount} {recipe.servings.unit}</li>}

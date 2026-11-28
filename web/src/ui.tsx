@@ -1,9 +1,10 @@
 import { AlertDialog } from '@base-ui/react/alert-dialog'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
-import { ArrowLeft, BookOpen, Settings2 } from 'lucide-react'
+import { ArrowLeft, BookOpen, Settings2, Star } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Recipe } from '../../shared/recipe'
+import { ratingLabel, reviewCount, reviewLabel } from './food'
 import { libraryHref, settingsHref } from './router'
 
 export function cn(...inputs: ClassValue[]) {
@@ -43,6 +44,20 @@ export function RecipePhoto({ recipe, blob, className, eager = false }: {
       ? <img src={image.url} alt="" loading={eager ? 'eager' : 'lazy'} />
       : <span>{Array.from(recipe.title.trim())[0]?.toLocaleUpperCase(recipe.lang)}</span>}
   </div>
+}
+
+export function CookidooRating({ rating, detailed = false }: {
+  rating: NonNullable<Recipe['rating']>; detailed?: boolean
+}) {
+  const value = ratingLabel(rating.value)
+  const count = reviewCount(rating.count)
+  const visibleReviews = count === null ? null : reviewLabel(count, { noun: detailed })
+  const label = 'Ocena Cookidoo ' + value + ' z 5' + (count === null ? '' : ', ' + reviewLabel(count, { compact: false }))
+  return <span className="cookidoo-rating tabular-nums" role="img" aria-label={label} title={label} lang="pl">
+    <Star size={detailed ? 18 : 14} fill="currentColor" aria-hidden="true" />
+    <strong>{value}</strong>
+    {visibleReviews && <> · {visibleReviews}</>}
+  </span>
 }
 
 export function Confirmation({ trigger, title, description, action, onConfirm }: {

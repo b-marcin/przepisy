@@ -4,15 +4,48 @@ export function normalize(value: string) {
   return value.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
 }
 
-export function matchesRecipe(recipe: Recipe, query: string) {
-  const searchable = normalize([
-    recipe.title, ...recipe.tags,
-    ...recipe.ingredientGroups.flatMap(({ items }) => items.flatMap(({ text, note }) => [text, note])),
-  ].join(' '))
-  return normalize(query.trim()).split(/\s+/).every((term) => searchable.includes(term))
+const searchText = new WeakMap<Recipe, string>()
+
+export function recipeSearch(query: string) {
+  const terms = normalize(query.trim()).split(/\s+/).filter(Boolean)
+  return (recipe: Recipe) => {
+    if (!terms.length) return true
+    let searchable = searchText.get(recipe)
+    if (searchable === undefined) {
+      searchable = normalize([
+        recipe.title, ...recipe.tags,
+        ...recipe.ingredientGroups.flatMap(({ items }) => items.flatMap(({ text, note }) => [text, note])),
+      ].join(' '))
+      searchText.set(recipe, searchable)
+    }
+    return terms.every((term) => searchable.includes(term))
+  }
 }
 
 const plurals = new Intl.PluralRules('pl')
+const ratingFormat = new Intl.NumberFormat('pl-PL', { maximumFractionDigits: 1 })
+const compactReviews = new Intl.NumberFormat('pl-PL', { notation: 'compact', maximumFractionDigits: 1 })
+
+export function reviewCount(label: string): number | null {
+  const text = label.trim()
+  const compact = /^(\d+(?:[.,]\d+)?)\s*([KM])$/i.exec(text)
+  const count = compact
+    ? Math.round(Number(compact[1].replace(',', '.')) * (compact[2].toUpperCase() === 'K' ? 1_000 : 1_000_000))
+    : /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) ? Number(text.replaceAll(',', '')) : NaN
+  return Number.isSafeInteger(count) ? count : null
+}
+
+export function ratingLabel(value: number) {
+  return ratingFormat.format(value)
+}
+
+export function reviewLabel(count: number, { compact = true, noun = true } = {}) {
+  const abbreviated = compact && count >= 1000
+  const value = abbreviated ? compactReviews.format(count) : String(count)
+  if (!noun) return value
+  const plural = abbreviated ? 'many' : plurals.select(count)
+  return value + ' ' + (plural === 'one' ? 'ocena' : plural === 'few' ? 'oceny' : 'ocen')
+}
 
 export function recipeCount(count: number) {
   const plural = plurals.select(count)

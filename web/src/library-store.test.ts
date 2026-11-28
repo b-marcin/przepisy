@@ -96,7 +96,7 @@ it('pobiera najwyżej sześć blobów jednocześnie', async () => {
   for (let index = 0; index < 8; index++) {
     const id = 'r' + index
     const path = 'images/' + id + '.webp'
-    files.set('recipes/' + id + '.json', encode({ id, image: { path, mime: 'image/webp' } }))
+    files.set('recipes/' + id + '.json', encode({ id, source: { capturedAt: new Date(index * 1000).toISOString() }, image: { path, mime: 'image/webp' } }))
     files.set('user/' + id + '.json', encode({ id }))
     files.set(path, new Uint8Array([index]))
   }
@@ -113,14 +113,78 @@ it('pobiera najwyżej sześć blobów jednocześnie', async () => {
   } satisfies LibrarySource
   const store = new LibraryStore(Promise.resolve(source), 'pool-test', () => true)
   const syncing = store.sync()
+  let imagePublications = 0
+  let previousImages = store.getState().catalogue?.images
+  const unsubscribe = store.subscribe(() => {
+    const images = store.getState().catalogue?.images
+    if (images !== previousImages && images && Object.keys(images).length) imagePublications += 1
+    previousImages = images
+  })
   for (let finished = 0; finished < files.size; finished++) {
     await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0), { interval: 5 })
     pending.shift()!()
   }
   expect(await syncing).toBe(true)
+  unsubscribe()
   expect(max).toBe(6)
   expect(source.readBlob).toHaveBeenCalledTimes(24)
   expect(store.getState().catalogue?.recipes).toHaveLength(8)
   expect(Object.keys(store.getState().catalogue!.users)).toHaveLength(8)
   expect(Object.keys(store.getState().catalogue!.images)).toHaveLength(8)
+  expect(imagePublications).toBeLessThan(8)
+})
+
+it('udostępnia tytuły i obrazy z pamięci, gdy reszta obrazów jeszcze się pobiera', async () => {
+  const cachePath = 'images/cache.webp'
+  const newerPath = 'images/newer.webp'
+  const duplicatePath = 'images/duplicate.webp'
+  const olderPath = 'images/older.webp'
+  const recipes = {
+    cache: { title: 'Z pamięci', source: { capturedAt: '2026-11-10T12:00:00Z' }, image: { path: cachePath, mime: 'image/webp' } },
+    newer: { title: 'Nowszy', source: { capturedAt: '2026-11-20T12:00:00Z' }, image: { path: newerPath, mime: 'image/webp' } },
+    duplicate: { title: 'To samo zdjęcie', source: { capturedAt: '2026-11-15T12:00:00Z' }, image: { path: duplicatePath, mime: 'image/webp' } },
+    older: { title: 'Starszy', source: { capturedAt: '2026-11-01T12:00:00Z' }, image: { path: olderPath, mime: 'image/webp' } },
+  }
+  const files = { 'recipes/cache.json': 'titles:cache', [cachePath]: 'photos:cache' }
+  let snapshot: Record<string, string> = files
+  let releaseNewer = () => {}
+  let releaseOlder = () => {}
+  const newer = new Promise<void>((resolve) => { releaseNewer = resolve })
+  const older = new Promise<void>((resolve) => { releaseOlder = resolve })
+  const source = {
+    snapshot: async () => snapshot,
+    readBlob: vi.fn(async (sha: string) => {
+      if (sha === 'photos:newer') await newer
+      if (sha === 'photos:older') await older
+      const recipe = Object.entries(recipes).find(([key]) => sha === 'titles:' + key)?.[1]
+      if (recipe) {
+        return new TextEncoder().encode(JSON.stringify(recipe))
+      }
+      return new Uint8Array([1])
+    }),
+    writeUserData: vi.fn<LibrarySource['writeUserData']>().mockResolvedValue('unused'),
+  } satisfies LibrarySource
+  const store = new LibraryStore(Promise.resolve(source), 'progressive-test', () => true)
+  expect(await store.sync()).toBe(true)
+  source.readBlob.mockClear()
+  snapshot = {
+    ...files, 'recipes/older.json': 'titles:older', 'recipes/newer.json': 'titles:newer', 'recipes/duplicate.json': 'titles:duplicate',
+    [olderPath]: 'photos:older', [newerPath]: 'photos:newer', [duplicatePath]: 'photos:newer',
+  }
+  const syncing = store.sync()
+  try {
+    await vi.waitFor(() => expect(source.readBlob).toHaveBeenCalledWith('photos:older'))
+    expect(source.readBlob.mock.calls.flat().filter((sha) => sha.startsWith('photos:'))).toEqual(['photos:newer', 'photos:older'])
+    expect(store.getState().catalogue?.recipes.map(({ title }) => title)).toEqual(['Z pamięci', 'Starszy', 'Nowszy', 'To samo zdjęcie'])
+    expect(Object.keys(store.getState().catalogue?.images ?? {})).toEqual([cachePath])
+    releaseNewer()
+    await vi.waitFor(() => expect(store.getState().catalogue?.images[newerPath]).toBeInstanceOf(Blob))
+    expect(store.getState().catalogue?.images[duplicatePath]).toBe(store.getState().catalogue?.images[newerPath])
+    expect(store.getState().catalogue?.images[olderPath]).toBeUndefined()
+  } finally {
+    releaseNewer()
+    releaseOlder()
+    expect(await syncing).toBe(true)
+  }
+  expect(store.getState().catalogue?.images[olderPath]).toBeInstanceOf(Blob)
 })

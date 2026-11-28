@@ -55,7 +55,18 @@ export default defineConfig({
           { src: 'pwa-512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' },
         ],
       },
-      workbox: { globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest}'] },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,woff2,png,webmanifest}'],
+        runtimeCaching: [{
+          urlPattern: /^https:\/\/assets\.tmecosys\.com\/image\/upload\/(t_web_ingredient_48x48|t_web_shared_recipe_221x240)\/icons\/ingredient_icons\//,
+          handler: 'CacheFirst',
+          options: {
+            cacheName: 'ingredient-icons',
+            expiration: { maxEntries: 800, maxAgeSeconds: 365 * 24 * 60 * 60 },
+            cacheableResponse: { statuses: [0, 200] },
+          },
+        }],
+      },
     }),
   ],
 })

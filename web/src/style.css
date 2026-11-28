@@ -118,7 +118,15 @@ a.recipe-card:hover { border-color: var(--accent-border); @apply shadow-sm; }
 .card-content { display: grid; align-content: start; gap: .55rem; padding: .8rem .75rem .875rem; }
 .card-title { @apply line-clamp-2; font-size: clamp(1.0875rem, .93rem + .55vw, 1.375rem); line-height: 1.12; min-height: 2.24em; overflow-wrap: anywhere; text-wrap: wrap; }
 .card-meta { display: flex; flex-wrap: wrap; gap: .275rem .55rem; color: var(--muted); font-size: .75rem; line-height: 1.3; }
-.card-meta span { display: inline-flex; align-items: center; gap: .25rem; }
+.card-meta > span { display: inline-flex; align-items: center; gap: .25rem; }
+.card-meta svg, .cookidoo-rating svg { flex: none; }
+.card-ratings { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: center; gap: .25rem .5rem; }
+.cookidoo-rating { display: inline-flex; align-items: center; gap: .3em; white-space: nowrap; }
+.cookidoo-rating strong { color: var(--ink); font-weight: 650; }
+.your-rating {
+  padding: .08em .45em; border-radius: .35rem; background: var(--accent-soft);
+  color: var(--accent); font-weight: 600; white-space: nowrap;
+}
 .favorite-marker {
   position: absolute; inset: .55rem .55rem auto auto; display: grid; place-items: center;
   width: 34px; height: 34px; border-radius: 50%; color: var(--rose); background: var(--surface);
@@ -192,9 +200,16 @@ a.recipe-card:hover { border-color: var(--accent-border); @apply shadow-sm; }
 .ingredient { border-bottom: 1px solid var(--line); }
 .ingredient label { display: flex; align-items: center; gap: .7rem; min-height: 48px; padding: .45rem .35rem; cursor: pointer; font-size: .9375rem; }
 .ingredient label > span:last-child { overflow-wrap: anywhere; }
-.ingredient small { display: block; color: var(--muted); font-size: .8125rem; }
+.ingredient-picture { flex: none; width: 2rem; height: 2rem; }
+.ingredient-picture:has(img:not([hidden])) {
+  border-radius: .5rem; background: light-dark(var(--soft), #d6d3d1);
+}
+.ingredient-picture img { width: 100%; height: 100%; padding: .125rem; object-fit: contain; }
+.sheet-content .ingredient-picture { width: 2.25rem; height: 2.25rem; }
+.ingredient small { display: block; color: var(--muted); font-size: .8125rem; font-weight: 400; }
 .ingredient.is-checked label > span:last-child { text-decoration: line-through; color: var(--muted); }
-.ingredient.is-highlighted { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+.ingredient.is-highlighted { background: var(--accent-soft); }
+.ingredient.is-highlighted label > span:last-child { font-weight: 600; }
 .checkbox {
   position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center;
   margin-inline: .25rem; border: 1px solid var(--control-line); border-radius: .4rem; background: var(--surface); color: var(--on-accent);
@@ -313,7 +328,7 @@ textarea { resize: vertical; }
   .filter-row > .filters { flex: none; flex-wrap: nowrap; }
   .filter-row .chip { scroll-snap-align: start; flex: none; }
   .card-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
-  .card-time { grid-column: 1 / -1; }
+  .card-time, .card-ratings { grid-column: 1 / -1; }
 }
 @media (max-width: 23.75rem) {
   .filters .chip { padding-inline: .45rem; }

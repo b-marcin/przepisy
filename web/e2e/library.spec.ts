@@ -1,5 +1,14 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
+import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { Recipe } from '../../shared/recipe'
+
+const ingredientPng = fileURLToPath(new URL('./ingredient.png', import.meta.url))
+const routeIngredients = (page: Page) => page.route('https://assets.tmecosys.com/**', (route) => {
+  if (route.request().url().endsWith('/207')) return route.fulfill({ status: 404 })
+  return route.fulfill({ path: ingredientPng, contentType: 'image/png' })
+})
 
 const picture = async (page: Page, info: TestInfo, state: string, fullPage = true) => {
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
@@ -11,17 +20,28 @@ const search = (page: Page) => page.getByRole('searchbox', { name: 'Szukaj przep
 const noOverflow = (page: Page) => expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()!.width)
 
 test('biblioteka, wyszukiwanie, składniki i minutnik', async ({ page }, info) => {
+  await routeIngredients(page)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   await page.goto('./#/')
   await expect(recipeList(page)).toHaveCount(3)
   await expect(page.getByText('3 przepisy', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Zsynchronizowano. Synchronizuj' })).toBeVisible()
+  const ratedCard = recipeList(page).filter({ hasText: 'Szwedzkie pierniczki' })
+  await expect(ratedCard.getByRole('img', { name: 'Ocena Cookidoo 4,6 z 5, 2800 ocen' })).toHaveText('4,6 · 2,8 tys.')
+  await expect(ratedCard.getByRole('img', { name: 'Twoja ocena 5 z 5' })).toHaveText('Twoja 5')
   await expect.poll(() => recipeList(page).locator('img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
   await noOverflow(page)
   await picture(page, info, 'library')
   const photo = (await recipeList(page).locator('.recipe-photo').first().boundingBox())!
   expect(photo.width / photo.height).toBeCloseTo(584 / 480, 2)
+  await page.getByRole('button', { name: 'Sortuj: Ostatnio dodane' }).click()
+  await page.getByRole('menuitemradio', { name: 'Ocena Cookidoo' }).click()
+  await expect(page.getByRole('menu')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Sortuj: Ocena Cookidoo' })).toBeVisible()
+  await expect(recipeList(page).locator('h2')).toHaveText([
+    'Szwedzkie pierniczki', 'Steamed chicken with vegetables and rice', /chleb żytni/,
+  ])
 
   await search(page).fill('zytni')
   await expect(recipeList(page)).toHaveCount(1)
@@ -43,6 +63,8 @@ test('biblioteka, wyszukiwanie, składniki i minutnik', async ({ page }, info) =
   await expect(recipeList(page)).toHaveCount(1)
   await recipeList(page).getByRole('link').click()
   await expect(page.getByRole('heading', { name: 'Szwedzkie pierniczki' })).toBeVisible()
+  await expect(page.getByRole('img', { name: 'Ocena Cookidoo 4,6 z 5, 2800 ocen' })).toHaveText('4,6 · 2,8 tys. ocen')
+  await expect(page.locator('.ingredient-picture')).toHaveCount(0)
   await expect.poll(() => page.locator('.hero-photo img').evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
   await noOverflow(page)
   await picture(page, info, 'recipe')
@@ -136,6 +158,48 @@ test('biblioteka, wyszukiwanie, składniki i minutnik', async ({ page }, info) =
   await expect(page.locator('.tm-pill')).toContainText('Turbo')
   await expect(page.locator('.cook-step p')).toContainText('(2 times)')
   expect(errors).toEqual([])
+})
+
+test('zdjęcia składników w przepisie i trybie gotowania', async ({ page }, info) => {
+  await routeIngredients(page)
+  const recipe: Recipe = JSON.parse(readFileSync(new URL('../../fixtures/data/recipes/r900002.json', import.meta.url), 'utf8'))
+  recipe.ingredientGroups[0].items[0].text += ', najlepiej świeżo mielonej z pełnego przemiału'
+  await page.route('**/__fixtures/snapshot', (route) => route.fulfill({ json: { 'recipes/r900002.json': 'wrapped-ingredient' } }))
+  await page.route('**/__fixtures/blob/wrapped-ingredient', (route) => route.fulfill({ json: recipe }))
+  await page.goto('./#/r/r900002')
+  const ingredients = page.locator('.ingredients-section')
+  const first = ingredients.locator('.ingredient').first()
+  const checkbox = first.getByRole('checkbox')
+  const image = first.locator('img')
+  await image.scrollIntoViewIfNeeded()
+  await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+  await expect(image).toHaveAttribute('alt', '')
+  await expect(image).toHaveAttribute('loading', 'lazy')
+  await expect(image).toHaveAttribute('referrerpolicy', 'no-referrer')
+  await expect(image).toHaveAttribute('srcset', /t_web_ingredient_48x48\/.* 1x, .*t_web_shared_recipe_221x240\/.* 3x/)
+  const empty = ingredients.locator('.ingredient').nth(1)
+  await expect(empty.locator('.ingredient-picture')).toBeVisible()
+  await expect(empty.locator('img')).toHaveCount(0)
+  const failed = ingredients.locator('.ingredient').nth(4)
+  await failed.scrollIntoViewIfNeeded()
+  await expect(failed.locator('img')).toHaveAttribute('hidden', '')
+  await expect(failed.locator('.ingredient-picture')).toBeVisible()
+  const labelX = await ingredients.locator('.ingredient label > span:last-child').evaluateAll((labels) =>
+    labels.map((label) => label.getBoundingClientRect().x))
+  expect(new Set(labelX).size).toBe(1)
+  expect((await first.locator('label > span:last-child').boundingBox())?.height).toBeGreaterThan(32)
+  await noOverflow(page)
+  await picture(page, info, 'recipe-ingredients')
+  await checkbox.focus()
+  await page.keyboard.press('Space')
+  await expect(checkbox).toBeChecked()
+  await page.getByRole('link', { name: 'Gotuj', exact: true }).click()
+  await page.getByRole('button', { name: 'Składniki', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: 'Składniki' })
+  await expect(sheet.getByRole('checkbox', { name: /500 g mąki żytniej/ })).toBeChecked()
+  await expect.poll(() => sheet.locator('img').first().evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0)
+  await noOverflow(page)
+  await picture(page, info, 'cooking-ingredients')
 })
 
 test('wczytywanie i pusta biblioteka', async ({ page }, info) => {

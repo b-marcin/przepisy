@@ -3,24 +3,28 @@ import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Star, Users, X } from 'lucide-react'
-import { useState, useSyncExternalStore } from 'react'
+import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Users, X } from 'lucide-react'
+import { memo, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
-import { matchesRecipe, minutesLabel, recipeCount } from './food'
-import { LibraryStore, userFor, type SyncStatus } from './library-store'
+import { minutesLabel, recipeCount, recipeSearch, reviewCount } from './food'
+import { LibraryStore, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
-import { cn, Header, RecipePhoto, StandIn } from './ui'
+import { cn, CookidooRating, Header, RecipePhoto, StandIn } from './ui'
 
 const syncLabel: Record<SyncStatus['kind'], string> = {
   idle: 'Synchronizuj', syncing: 'Synchronizacja…', synced: 'Zsynchronizowano',
   offline: 'Offline', authError: 'Brak dostępu', error: 'Błąd synchronizacji',
 }
 
-const sorters: Record<string, { label: string; compare: (a: Recipe, b: Recipe, user: (recipe: Recipe) => UserData) => number }> = {
+const sorters: Record<string, { label: string; compare: (a: Recipe, b: Recipe, user: (recipe: Recipe) => UserData | undefined) => number }> = {
   recent: { label: 'Ostatnio dodane', compare: (a, b) => b.source.capturedAt.localeCompare(a.source.capturedAt) },
   title: { label: 'Alfabetycznie', compare: (a, b) => a.title.localeCompare(b.title, 'pl') },
-  cooked: { label: 'Najczęściej gotowane', compare: (a, b, user) => user(b).cookedOn.length - user(a).cookedOn.length },
+  cooked: { label: 'Najczęściej gotowane', compare: (a, b, user) => (user(b)?.cookedOn.length ?? 0) - (user(a)?.cookedOn.length ?? 0) },
   fastest: { label: 'Najkrótszy czas', compare: (a, b) => (a.times.totalMin ?? Infinity) - (b.times.totalMin ?? Infinity) },
+  cookidoo: { label: 'Ocena Cookidoo', compare: (a, b) => {
+    if (!a.rating || !b.rating) return Number(Boolean(b.rating)) - Number(Boolean(a.rating))
+    return b.rating.value - a.rating.value || (reviewCount(b.rating.count) ?? -1) - (reviewCount(a.rating.count) ?? -1)
+  } },
 }
 
 const buckets = [
@@ -29,22 +33,29 @@ const buckets = [
   { value: 'long', label: 'Dłużej', description: 'Powyżej 60 min', match: (time: number) => time > 60 },
 ]
 
-function RecipeCard({ recipe, user, image }: { recipe: Recipe; user: UserData; image?: Blob }) {
+const RecipeCard = memo(function RecipeCard({ recipe, favorite, rating, image }: {
+  recipe: Recipe; favorite?: boolean; rating?: UserData['rating']; image?: Blob
+}) {
   return <li className="min-w-0">
     <a className="recipe-card" href={recipeHref(recipe.id)} lang={recipe.lang}>
       <RecipePhoto recipe={recipe} blob={image} />
-      {user.favorite && <span className="favorite-marker" aria-label="Ulubiony" lang="pl"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
+      {favorite && <span className="favorite-marker" aria-label="Ulubiony" lang="pl"><Heart size={16} fill="currentColor" aria-hidden="true" /></span>}
       <div className="card-content">
         <h2 className="recipe-title card-title">{recipe.title}</h2>
         <div className="card-meta tabular-nums">
           {recipe.times.totalMin !== null && <span className="card-time" lang="pl"><Clock3 size={14} aria-hidden="true" />{minutesLabel(recipe.times.totalMin)}</span>}
           {recipe.servings && <span><Users size={14} aria-hidden="true" />{recipe.servings.amount} {recipe.servings.unit}</span>}
-          {user.rating && <span aria-label={user.rating + ' z 5 gwiazdek'} lang="pl"><Star size={14} fill="currentColor" aria-hidden="true" />{user.rating}</span>}
+          {(recipe.rating || rating) && <div className="card-ratings">
+            {recipe.rating && <CookidooRating rating={recipe.rating} />}
+            {rating && <span className="your-rating" role="img" aria-label={'Twoja ocena ' + rating + ' z 5'} lang="pl">Twoja {rating}</span>}
+          </div>}
         </div>
       </div>
     </a>
   </li>
-}
+})
+
+const noRecipes: Recipe[] = []
 
 export function Library({ store }: { store: LibraryStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
@@ -53,17 +64,24 @@ export function Library({ store }: { store: LibraryStore }) {
   const [time, setTime] = useState<string[]>([])
   const [tags, setTags] = useState<string[]>([])
   const [sort, setSort] = useState('recent')
-  const recipes = state.catalogue?.recipes ?? []
-  const user = (recipe: Recipe) => userFor(state, recipe.id)
-  const counts = new Map<string, number>()
-  for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
-  const rankedTags = [...counts.keys()].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b, 'pl'))
+  const recipes = state.catalogue?.recipes ?? noRecipes
+  const users = state.catalogue?.users
+  const { outbox } = state
+  const rankedTags = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const { tags: recipeTags } of recipes) for (const tag of new Set(recipeTags)) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+    return [...counts.keys()].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b, 'pl'))
+  }, [recipes])
   const bucket = buckets.find(({ value }) => time.includes(value))
-  const visible = recipes.filter((recipe) => matchesRecipe(recipe, query) &&
-    (!favorite || user(recipe).favorite) &&
-    (!bucket || recipe.times.totalMin !== null && bucket.match(recipe.times.totalMin)) &&
-    tags.every((tag) => recipe.tags.includes(tag)))
-    .sort((a, b) => sorters[sort].compare(a, b, user))
+  const visible = useMemo(() => {
+    const matches = recipeSearch(query)
+    const user = (recipe: Recipe) => outbox.get(recipe.id) ?? users?.[recipe.id]
+    return recipes.filter((recipe) => matches(recipe) &&
+      (!favorite || user(recipe)?.favorite) &&
+      (!bucket || recipe.times.totalMin !== null && bucket.match(recipe.times.totalMin)) &&
+      tags.every((tag) => recipe.tags.includes(tag)))
+      .sort((a, b) => sorters[sort].compare(a, b, user))
+  }, [recipes, query, favorite, bucket, tags, sort, outbox, users])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -119,7 +137,7 @@ export function Library({ store }: { store: LibraryStore }) {
               <Menu.Portal><Menu.Positioner align="end" sideOffset={6} className="floating">
                 <Menu.Popup className="popover">
                   <Menu.RadioGroup value={sort} onValueChange={(value) => setSort(String(value))}>
-                    {Object.entries(sorters).map(([value, { label }]) => <Menu.RadioItem key={value} value={value} className="menu-item">
+                    {Object.entries(sorters).map(([value, { label }]) => <Menu.RadioItem key={value} value={value} className="menu-item" closeOnClick>
                       {label}<Menu.RadioItemIndicator><Check size={16} /></Menu.RadioItemIndicator>
                     </Menu.RadioItem>)}
                   </Menu.RadioGroup>
@@ -150,7 +168,11 @@ export function Library({ store }: { store: LibraryStore }) {
         </div>}
         {state.catalogue && (recipes.length === 0 ? <EmptyLibrary /> : visible.length === 0
           ? <StandIn icon={<SearchX size={25} />} title="Brak wyników"><p className="muted">Spróbuj innego hasła lub zmień filtry.</p><button className="button secondary" onClick={clear}>Wyczyść filtry</button></StandIn>
-          : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => <RecipeCard key={recipe.id} recipe={recipe} user={user(recipe)} image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />)}</ul>)}
+          : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => {
+            const user = outbox.get(recipe.id) ?? users?.[recipe.id]
+            return <RecipeCard key={recipe.id} recipe={recipe} favorite={user?.favorite} rating={user?.rating}
+              image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />
+          })}</ul>)}
       </>}
     </main>
   </>
