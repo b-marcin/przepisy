@@ -97,16 +97,14 @@ function recipesFor(state: State, profile: ProfileId, ids?: RecipeId[]) {
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
 
-function ListCover({ state, recipes, favorite }: { state: State; recipes: Recipe[]; favorite: boolean }) {
-  const photos = recipes.flatMap((recipe) => {
-    const blob = recipe.image && state.catalogue?.images[recipe.image.path]
-    return blob ? [{ recipe, blob }] : []
-  }).slice(0, 4)
+function ListCover({ state, store, recipes, favorite }: { state: State; store: LibraryStore; recipes: Recipe[]; favorite: boolean }) {
+  const photos = recipes.filter(({ image }) => image && state.catalogue?.snapshot[image.path]).slice(0, 4)
   if (!photos.length) return <div className="list-cover list-cover-empty" aria-hidden="true">
     {favorite ? <Heart size={30} /> : <Bookmark size={30} />}
   </div>
   return <div className="list-cover list-collage" data-photos={photos.length} aria-hidden="true">
-    {photos.map(({ recipe, blob }) => <RecipePhoto key={recipe.id} recipe={recipe} blob={blob} />)}
+    {photos.map((recipe) => <RecipePhoto key={recipe.id} recipe={recipe} store={store}
+      blob={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} />)}
     {favorite && <span className="favorite-marker"><Heart size={16} fill="currentColor" /></span>}
   </div>
 }
@@ -118,7 +116,7 @@ function ProfileLists({ state, store, profile }: { state: State; store: LibraryS
   ] as const
   return <ul className="list-grid">{lists.map(({ id, title, recipes }) => <li key={id}>
     <a className="list-card" href={listHref(profile.id, id)} onClick={() => store.view(profile.id)}>
-      <ListCover state={state} recipes={recipes} favorite={id === favoriteListId} />
+      <ListCover state={state} store={store} recipes={recipes} favorite={id === favoriteListId} />
       <div className="list-card-copy"><h3>{title}</h3><p className="muted tabular-nums">{recipeCount(recipes.length)}</p></div>
     </a>
   </li>)}</ul>
@@ -197,7 +195,7 @@ export function ListPage({ store, profileId, id }: { store: LibraryStore; profil
             const user = userFor(state, recipe.id, profileId)
             const remove = () => list ? store.setListRecipe(profileId, list.id, recipe.id, false) : store.edit(recipe.id, { favorite: false })
             return <RecipeCard key={recipe.id} recipe={recipe} favorite={user.favorite} rating={user.rating}
-              image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} onOpen={() => store.view(profileId)}
+              store={store} image={recipe.image ? state.catalogue?.images[recipe.image.path] : undefined} onOpen={() => store.view(profileId)}
               actions={editable && <button className="button quiet remove-recipe" aria-label={'Usuń z listy: ' + recipe.title}
                 onClick={() => void remove()}><X size={17} aria-hidden="true" /> Usuń z listy</button>} />
           })}

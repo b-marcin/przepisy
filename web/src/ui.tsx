@@ -3,7 +3,7 @@ import { Menu } from '@base-ui/react/menu'
 import { clsx, type ClassValue } from 'clsx'
 import { twMerge } from 'tailwind-merge'
 import { ArrowLeft, BookOpen, Check, ChevronDown, Eye, Settings2, Star } from 'lucide-react'
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Profile, Recipe } from '../../shared/recipe'
 import { ratingLabel, reviewCount, reviewLabel } from './food'
 import { deviceProfile, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
@@ -94,17 +94,51 @@ export function StandIn({ title, icon, children }: { title: string; icon: ReactN
   </section>
 }
 
-export function RecipePhoto({ recipe, blob, className, eager = false }: {
-  recipe: Recipe; blob?: Blob; className?: string; eager?: boolean
+const photoTargets = new Map<Element, (nearby: boolean) => void>()
+let photoObserver: IntersectionObserver | undefined
+
+function watchPhoto(target: Element, onVisibility: (nearby: boolean) => void) {
+  photoObserver ??= new IntersectionObserver((entries) => {
+    for (const entry of entries) photoTargets.get(entry.target)?.(entry.isIntersecting)
+  }, { rootMargin: Math.round(window.innerHeight * 1.5) + 'px 0px' })
+  photoTargets.set(target, onVisibility)
+  photoObserver.observe(target)
+  return () => {
+    photoObserver?.unobserve(target)
+    photoTargets.delete(target)
+    if (!photoTargets.size) {
+      photoObserver?.disconnect()
+      photoObserver = undefined
+    }
+  }
+}
+
+export function RecipePhoto({ recipe, store, blob, className, eager = false }: {
+  recipe: Recipe; store: LibraryStore; blob?: Blob; className?: string; eager?: boolean
 }) {
+  const target = useRef<HTMLDivElement>(null)
   const [image, setImage] = useState<{ blob: Blob; url: string }>()
+  useEffect(() => {
+    const file = recipe.image
+    if (!file || blob || !target.current) return
+    if (eager || typeof IntersectionObserver === 'undefined') return store.requestPhoto(file)
+    let cancel: (() => void) | undefined
+    const unwatch = watchPhoto(target.current, (nearby) => {
+      if (nearby) cancel ??= store.requestPhoto(file)
+      else {
+        cancel?.()
+        cancel = undefined
+      }
+    })
+    return () => { unwatch(); cancel?.() }
+  }, [recipe.image, store, blob, eager])
   useEffect(() => {
     if (!blob) return
     const url = URL.createObjectURL(blob)
     setImage({ blob, url })
     return () => URL.revokeObjectURL(url)
   }, [blob])
-  return <div className={cn('recipe-photo', className)} aria-hidden="true">
+  return <div ref={target} className={cn('recipe-photo', className)} aria-hidden="true">
     {image && image.blob === blob
       ? <img src={image.url} alt="" loading={eager ? 'eager' : 'lazy'} />
       : <span>{Array.from(recipe.title.trim())[0]?.toLocaleUpperCase(recipe.lang)}</span>}

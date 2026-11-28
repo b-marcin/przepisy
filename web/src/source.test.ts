@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { RecipeId, UserData } from '../../shared/recipe'
-import { GitHubSource } from './source'
+import { GitHubSource, RateLimitError } from './source'
 
 const source = new GitHubSource('token', 'owner', 'recipes')
 const root = 'https://api.github.com/repos/owner/recipes'
@@ -83,4 +83,64 @@ it('traktuje brak pliku jako udane usunięcie', async () => {
   vi.stubGlobal('fetch', fetch)
   await source.delete('profiles/ala/lists/aaaaaaaaaa.json')
   expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('throttles tree polls and reuses the persisted tree on 304', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const first = new GitHubSource('token', 'owner', 'recipes')
+    const tree = [{ type: 'blob', path: 'recipes/r1.json', sha: 'a' }]
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"tree"' } }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+      .mockResolvedValueOnce(new Response(null, { status: 304 }))
+    vi.stubGlobal('fetch', fetch)
+    const files = await first.snapshot()
+    expect(await first.snapshot()).toBe(files)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    vi.setSystemTime(Date.now() + 30_000)
+    expect(await first.snapshot()).toBe(files)
+    expect(fetch.mock.calls[1][1].headers.get('if-none-match')).toBe('"tree"')
+    const reopened = new GitHubSource('token', 'owner', 'recipes')
+    expect(await reopened.snapshot(first.treeSnapshot)).toEqual(files)
+    expect(fetch.mock.calls[2][1].headers.get('if-none-match')).toBe('"tree"')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+it('falls back to REST for the session when GraphQL access is denied', async () => {
+  const source = new GitHubSource('token', 'owner', 'recipes')
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response({ message: 'Resource not accessible' }, 403))
+    .mockResolvedValueOnce(response({ content: 'dGV4dA==' }))
+    .mockResolvedValueOnce(response({ content: 'b3RoZXI=' }))
+  vi.stubGlobal('fetch', fetch)
+  expect(await source.readTexts(['first'])).toEqual(new Map([['first', 'text']]))
+  expect(await source.readTexts(['next'])).toEqual(new Map([['next', 'other']]))
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    'https://api.github.com/graphql', root + '/git/blobs/first', root + '/git/blobs/next',
+  ])
+})
+
+it.each([
+  { status: 200, body: { errors: [{ type: 'RATE_LIMITED' }] } },
+  { status: 403, body: { message: 'API rate limit exceeded' } },
+  { status: 429, body: {} },
+])('classifies GraphQL rate limits without falling back, HTTP $status', async ({ status, body }) => {
+  const source = new GitHubSource('token', 'owner', 'recipes')
+  const now = Date.now()
+  const fetch = vi.fn().mockResolvedValue(Response.json(body, { status, headers: { 'retry-after': '15' } }))
+  vi.stubGlobal('fetch', fetch)
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(now)
+  try {
+    const request = source.readTexts(['first'])
+    await expect(request).rejects.toBeInstanceOf(RateLimitError)
+    await expect(request).rejects.toMatchObject({ until: now + 15_000 })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(source.photosPausedUntil).toBe(0)
+  } finally {
+    vi.useRealTimers()
+  }
 })
