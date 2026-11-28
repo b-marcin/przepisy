@@ -1,4 +1,6 @@
 import { createGitHub } from "./github.js"
+import { syncCategories } from "./categories.js"
+import { recipeCategoryLookup } from "./cookidoo-tab.js"
 import { defaults, normalizeSettings, readSettings } from "./settings.js"
 
 const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }
@@ -64,12 +66,20 @@ export function render(state) {
     case "ready":
       return preview(state.parsed, state.exists)
     case "saving": {
-      const image = state.step === "image"
-      return panel("Zapisywanie przepisu", image ? "Przesyłanie zdjęcia…" : "Zapisywanie przepisu w bibliotece…",
-        '<progress max="2" value="' + (image ? 1 : 2) + '" aria-label="Etap zapisu"></progress>')
+      const [stage, message] = {
+        image: [1, "Przesyłanie zdjęcia…"],
+        recipe: [2, "Zapisywanie przepisu w bibliotece…"],
+        categories: [null, "Uzupełnianie kategorii…"]
+      }[state.step]
+      const value = stage === null ? "" : ' value="' + stage + '"'
+      return panel("Zapisywanie przepisu", message,
+        '<progress max="3"' + value + ' aria-label="Etap zapisu"></progress>')
     }
     case "saved":
-      return panel("Przepis zapisany", state.withoutPhoto ? "Zapisano bez zdjęcia" : "",
+      return panel("Przepis zapisany", [
+        state.withoutPhoto && "Zapisano bez zdjęcia",
+        state.categoriesPending && "Kategorie uzupełnimy przy następnym zapisie."
+      ].filter(Boolean).join("<br>"),
         link(state.appUrl, "Otwórz w aplikacji"),
         '<span class="state-icon" aria-hidden="true">✓</span>')
     case "error":
@@ -78,7 +88,7 @@ export function render(state) {
   }
 }
 
-function runPopup(root) {
+export function runPopup(root) {
   let state
 
   async function transition(event) {
@@ -105,13 +115,23 @@ function runPopup(root) {
         return
       }
       if (capture) {
-        const { parsed, appUrl, client } = capture
+        const { parsed, appUrl, client, tabId, route } = capture
         const setStep = step => show({ type: "saving", step })
         setStep(parsed.imageUrl ? "image" : "recipe")
         const { withoutPhoto } = await client.saveRecipe(parsed, setStep)
+        setStep("categories")
+        let categoriesPending = false
+        try {
+          const { ids } = await client.listLibrary()
+          await syncCategories({
+            github: client, lookup: recipeCategoryLookup(tabId, route), libraryIds: ids, refresh: [parsed.recipe.id]
+          })
+        } catch {
+          categoriesPending = true
+        }
         const recipeUrl = new URL(appUrl)
         recipeUrl.hash = "/r/" + parsed.recipe.id
-        show({ type: "saved", appUrl: recipeUrl.href, withoutPhoto })
+        show({ type: "saved", appUrl: recipeUrl.href, withoutPhoto, categoriesPending })
         return
       }
 
@@ -119,7 +139,8 @@ function runPopup(root) {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       const settings = await readSettings()
       const search = globalThis.Cookidoo.searchLocation(tab?.url)
-      if (!search && !globalThis.Cookidoo.recipeLocation(tab?.url)) {
+      const route = globalThis.Cookidoo.recipeLocation(tab?.url)
+      if (!search && !route) {
         const appUrl = URL.parse(settings.appUrl)?.href ?? defaults.appUrl
         show({ type: "notRecipe", appUrl: /^https?:\/\//.test(appUrl) ? appUrl : defaults.appUrl })
         return
@@ -139,7 +160,7 @@ function runPopup(root) {
       if (!parsed?.recipe) throw new Error(parsed?.error ?? "Odśwież stronę Cookidoo i spróbuj ponownie.")
       const client = createGitHub(config)
       const exists = Boolean(await client.getFile("recipes/" + parsed.recipe.id + ".json"))
-      show({ type: "ready", parsed, exists, appUrl: config.appUrl, client })
+      show({ type: "ready", parsed, exists, appUrl: config.appUrl, client, tabId: tab.id, route })
     } catch (error) {
       const message = error instanceof TypeError
         ? "Sprawdź połączenie z internetem i spróbuj ponownie."

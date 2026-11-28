@@ -22,7 +22,9 @@ const snapshots = {
   "ready-existing": { type: "ready", parsed, exists: true },
   "saving-image": { type: "saving", step: "image" },
   "saving-recipe": { type: "saving", step: "recipe" },
+  "saving-categories": { type: "saving", step: "categories" },
   saved: { type: "saved", appUrl: appUrl + "#/r/r42" },
+  "saved-categories-pending": { type: "saved", appUrl: appUrl + "#/r/r42", categoriesPending: true },
   error: { type: "error", duringSave: true, message: "Nie udało się pobrać zdjęcia z Cookidoo.", retryable: true },
   "error-settings": { type: "error", message: "GitHub odrzucił token. Sprawdź go w ustawieniach.", retryable: false }
 }

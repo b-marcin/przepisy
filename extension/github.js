@@ -1,3 +1,5 @@
+import { mergeCategories } from "./categories.js"
+
 const imageExtensions = new Map([
   ["image/avif", "avif"],
   ["image/jpeg", "jpg"],
@@ -61,23 +63,55 @@ export function createGitHub({ token, repo }, {
     if (!response.ok) throw new GitHubError(response.status)
   }
 
-  async function getFile(path) {
+  async function readFile(path) {
     const response = await request(contents(path))
     if (response.status === 404) return null
     if (!response.ok) throw new GitHubError(response.status)
-    const { sha } = await response.json()
-    return { sha }
+    return response.json()
+  }
+
+  async function getFile(path) {
+    const file = await readFile(path)
+    return file ? { sha: file.sha } : null
+  }
+
+  async function readJson(path) {
+    const file = await readFile(path)
+    if (file === null) return null
+    const { sha, encoding, content } = file
+    if (typeof sha !== "string" || !sha || encoding !== "base64" || typeof content !== "string") {
+      throw new Error("GitHub zwrócił nieprawidłową zawartość pliku.")
+    }
+    const bytes = Uint8Array.from(atob(content), character => character.charCodeAt(0))
+    return { sha, data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }
+  }
+
+  function uploadFile(path, base64, message, sha) {
+    return request(contents(path), {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message, content: base64, ...(sha ? { sha } : {}) })
+    })
   }
 
   async function putFile(path, base64, message, sha) {
-    const upload = currentSha => request(contents(path), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, content: base64, ...(currentSha ? { sha: currentSha } : {}) })
-    })
-    let response = await upload(sha)
-    if ([409, 422].includes(response.status)) response = await upload((await getFile(path))?.sha)
+    let response = await uploadFile(path, base64, message, sha)
+    if ([409, 422].includes(response.status)) response = await uploadFile(path, base64, message, (await getFile(path))?.sha)
     if (!response.ok) throw new GitHubError(response.status)
+  }
+
+  async function saveCategories(found, current) {
+    const path = "categories.json"
+    if (current === undefined) current = await readJson(path)
+    for (let attempt = 0; ; attempt++) {
+      const { data, changed } = mergeCategories(current ? current.data : null, found)
+      if (!changed) return 0
+      const content = toBase64(new TextEncoder().encode(JSON.stringify(data, null, 2) + "\n"))
+      const response = await uploadFile(path, content, "Zaktualizuj kategorie (" + changed + ")", current?.sha)
+      if (response.ok) return changed
+      if (attempt || ![409, 422].includes(response.status)) throw new GitHubError(response.status)
+      current = await readJson(path)
+    }
   }
 
   async function saveRecipe({ recipe, imageUrl }, setStep) {
@@ -196,5 +230,5 @@ export function createGitHub({ token, repo }, {
     }
   }
 
-  return { checkConnection, getFile, putFile, saveRecipe, listLibrary, flushBatch }
+  return { checkConnection, getFile, readJson, putFile, saveRecipe, saveCategories, listLibrary, flushBatch }
 }
