@@ -49,13 +49,12 @@ function Note({ id, note, store }: { id: Recipe['id']; note: string; store: Libr
 }
 
 function Equipment({ recipe }: { recipe: Recipe }) {
-  const items = [
-    ['Przybory', recipe.utensils],
-    ['Urządzenia', [...recipe.devices, ...recipe.appliances]],
-  ] as const
-  return <>{items.map(([title, list]) => list.length > 0 && <section className="recipe-section" key={title}>
-    <h2>{title}</h2><ul className="plain-list" lang={recipe.lang}>{list.map((item, index) => <li key={index}>{item}</li>)}</ul>
-  </section>)}</>
+  const items = [...recipe.utensils, ...recipe.appliances]
+  if (!items.length) return null
+  return <section className="recipe-section">
+    <h2>Przybory i urządzenia</h2>
+    <ul className="plain-list" lang={recipe.lang}>{items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+  </section>
 }
 
 export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibraryStore }) {
@@ -76,16 +75,21 @@ export function RecipePage({ recipe, store }: { recipe: Recipe; store: LibrarySt
             {recipe.times.totalMin !== null && <li><Clock3 size={18} aria-hidden="true" /> Razem {minutesLabel(recipe.times.totalMin)}</li>}
             {recipe.servings && <li lang={recipe.lang}><Users size={18} aria-hidden="true" /> {recipe.servings.amount} {recipe.servings.unit}</li>}
             {recipe.difficulty && <li lang={recipe.lang}><Gauge size={18} aria-hidden="true" /> {recipe.difficulty}</li>}
+            {recipe.devices.length > 0 && <li className="device-facts">{recipe.devices.map((device) =>
+              <span key={device} className="device-badge">{device}</span>)}</li>}
           </ul>
-          <div className="personal-actions">
-            <Toggle className="button secondary icon-button favorite-toggle" pressed={user.favorite} aria-label="Ulubiony"
-              onPressedChange={(favorite) => void store.edit(recipe.id, { favorite })}><Heart size={20} /></Toggle>
-            <ToggleGroup className="stars" value={user.rating ? [String(user.rating)] : []} aria-label="Moja ocena"
-              onValueChange={([value]) => void store.edit(recipe.id, { rating: ratings.find((rating) => String(rating) === value) ?? null })}>
-              {ratings.map((rating) => <Toggle key={rating} className="button quiet icon-button" value={String(rating)} aria-label={rating + ' / 5 gwiazdek'}>
-                <Star size={20} fill={rating <= (user.rating ?? 0) ? 'currentColor' : 'none'} />
-              </Toggle>)}
-            </ToggleGroup>
+          <div className="rating-block" role="group" aria-labelledby="user-rating">
+            <p className="rating-label" id="user-rating">Twoja ocena</p>
+            <div className="rating-controls">
+              <Toggle className="button secondary icon-button favorite-toggle" pressed={user.favorite} aria-label="Ulubiony"
+                onPressedChange={(favorite) => void store.edit(recipe.id, { favorite })}><Heart size={20} aria-hidden="true" /></Toggle>
+              <ToggleGroup className="stars" value={user.rating ? [String(user.rating)] : []} aria-label="Gwiazdki"
+                onValueChange={([value]) => void store.edit(recipe.id, { rating: ratings.find((rating) => String(rating) === value) ?? null })}>
+                {ratings.map((rating) => <Toggle key={rating} className="button quiet icon-button" value={String(rating)} aria-label={'Oceń na ' + rating + ' z 5'}>
+                  <Star size={24} fill={rating <= (user.rating ?? 0) ? 'currentColor' : 'none'} aria-hidden="true" />
+                </Toggle>)}
+              </ToggleGroup>
+            </div>
           </div>
           <div className="hero-actions">
             <a className="button primary desktop-cook" href={cookHref(recipe.id)}><ChefHat size={19} aria-hidden="true" /> Gotuj</a>

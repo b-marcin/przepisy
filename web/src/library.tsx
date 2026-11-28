@@ -3,16 +3,16 @@ import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, Plus, RefreshCw, Search, SearchX, Star, Users, X } from 'lucide-react'
+import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Clock3, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, Star, Users, X } from 'lucide-react'
 import { useState, useSyncExternalStore } from 'react'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { matchesRecipe, minutesLabel, recipeCount } from './food'
 import { LibraryStore, userFor, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
-import { Header, RecipePhoto, StandIn } from './ui'
+import { cn, Header, RecipePhoto, StandIn } from './ui'
 
-const labels: Record<SyncStatus['kind'], string> = {
-  idle: 'Gotowe do synchronizacji', syncing: 'Synchronizacja', synced: 'Zsynchronizowano',
+const syncLabel: Record<SyncStatus['kind'], string> = {
+  idle: 'Synchronizuj', syncing: 'Synchronizacja…', synced: 'Zsynchronizowano',
   offline: 'Offline', authError: 'Brak dostępu', error: 'Błąd synchronizacji',
 }
 
@@ -66,7 +66,12 @@ export function Library({ store }: { store: LibraryStore }) {
     .sort((a, b) => sorters[sort].compare(a, b, user))
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
-  const auth = state.status.kind === 'authError'
+  const status = state.status.kind
+  const auth = status === 'authError'
+  const warning = auth || status === 'error'
+  const label = syncLabel[status]
+  const syncName = warning ? label + '. Otwórz ustawienia'
+    : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
   const clear = () => { setQuery(''); setFavorite(false); setTime([]); setTags([]) }
   const toggleTag = (tag: string, pressed: boolean) => setTags((current) =>
     pressed ? [...new Set([...current, tag])] : current.filter((selected) => selected !== tag))
@@ -75,11 +80,21 @@ export function Library({ store }: { store: LibraryStore }) {
     <Header library />
     <main className="shell library-page">
       <div className="library-heading">
-        <div><h1>Biblioteka</h1><p className="muted tabular-nums">{state.catalogue ? recipeCount(recipes.length) : 'Zapisane przepisy'}</p></div>
-        <button className="sync-pill" onClick={() => void store.sync()} aria-label={labels[state.status.kind] + '. Synchronizuj'} title="Synchronizuj" disabled={state.status.kind === 'syncing'}>
-          {state.status.kind === 'synced' ? <Check size={14} /> : <RefreshCw size={14} />}
-          <span role="status">{labels[state.status.kind]}</span>
-        </button>
+        <h1>Biblioteka</h1>
+        <p className="library-meta muted">
+          <span className="tabular-nums">{state.catalogue ? recipeCount(recipes.length) : 'Zapisane przepisy'}</span>
+          <span aria-hidden="true">·</span>
+          <button type="button" className={cn('sync-status', warning && 'is-warning')} aria-label={syncName}
+            disabled={status === 'syncing'}
+            onClick={() => {
+              if (warning) location.hash = settingsHref
+              else void store.sync()
+            }}>
+            {status === 'synced' && <Check size={14} aria-hidden="true" />}
+            {status === 'syncing' && <LoaderCircle size={14} className="motion-safe:animate-spin" aria-hidden="true" />}
+            <span role="status">{label}</span>
+          </button>
+        </p>
       </div>
       {auth ? <StandIn icon={<KeyRound size={25} />} title="Brak dostępu do biblioteki">
         <p className="muted">Sprawdź token i nazwę repozytorium.</p>
@@ -112,12 +127,12 @@ export function Library({ store }: { store: LibraryStore }) {
               </Menu.Positioner></Menu.Portal>
             </Menu.Root>
           </div>
-          <div className="filters">
+          <div className="filter-row">
             <Toggle pressed={favorite} onPressedChange={setFavorite} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
             <ToggleGroup value={time} onValueChange={setTime} aria-label="Czas całkowity" className="filters">
               {buckets.map(({ value, label, description }) => <Toggle key={value} value={value} className="chip" title={description}>{label}</Toggle>)}
             </ToggleGroup>
-            {rankedTags.length > 0 && <div className="filters tags" aria-label="Tagi">
+            {rankedTags.length > 0 && <div className="filters" role="group" aria-label="Tagi">
               {rankedTags.slice(0, 2).map((tag) => <Toggle key={tag} pressed={tags.includes(tag)} onPressedChange={(pressed) => toggleTag(tag, pressed)} className="chip">{tag}</Toggle>)}
               {rankedTags.length > 2 && <Popover.Root>
                 <Popover.Trigger className="chip" aria-label="Więcej tagów"><Plus size={15} aria-hidden="true" />Tagi{tags.some((tag) => rankedTags.indexOf(tag) >= 2) && ' · ' + tags.filter((tag) => rankedTags.indexOf(tag) >= 2).length}</Popover.Trigger>

@@ -41,7 +41,6 @@ function fixtures(): Plugin {
 
 export default defineConfig({
   base: '/przepisy/',
-  resolve: { preserveSymlinks: process.platform === 'win32' },
   plugins: [
     react(), tailwind(), fixtures(),
     VitePWA({

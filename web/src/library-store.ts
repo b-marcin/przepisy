@@ -30,6 +30,28 @@ interface StoredLibrary {
 
 const database = createStore('przepisy', 'library')
 const blobKey = (sha: string) => 'blob:' + sha
+const readLimit = 6
+
+async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length)
+  let cursor = 0
+  async function worker() {
+    while (cursor < items.length) {
+      const index = cursor++
+      try {
+        results[index] = await run(items[index])
+      } catch (error) {
+        cursor = items.length
+        throw error
+      }
+    }
+  }
+  // Let active reads settle before a retry or cache reset can start.
+  const workers = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker))
+  const failed = workers.find((worker) => worker.status === 'rejected')
+  if (failed) throw failed.reason
+  return results
+}
 
 export function userFor(state: LibraryState, id: RecipeId): UserData {
   return state.outbox.get(id) ?? state.catalogue?.users[id] ?? {
@@ -75,23 +97,19 @@ export class LibraryStore {
   }
 
   private async read(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
-    const files = Object.entries(snapshot)
+    const files = Object.entries(snapshot).filter(([path]) => /^(recipes|user)\/[^/]+\.json$/.test(path))
     const json = <T,>(bytes: Uint8Array<ArrayBuffer>): T => JSON.parse(new TextDecoder().decode(bytes))
-    const [recipes, users] = await Promise.all([
-      Promise.all(files.filter(([path]) => /^recipes\/[^/]+\.json$/.test(path))
-        .map(([, sha]) => this.cached(sha, json<Recipe>, allowFetch))),
-      Promise.all(files.filter(([path]) => /^user\/[^/]+\.json$/.test(path))
-        .map(async ([, sha]) => {
-          const data = await this.cached(sha, json<UserData>, allowFetch)
-          return [data.id, data] as const
-        })),
-    ])
-    const images = await Promise.all(recipes.map(async ({ image }) => {
+    const loaded = await mapLimited(files, readLimit, async ([path, sha]) => path.startsWith('recipes/')
+      ? { kind: 'recipe' as const, recipe: await this.cached(sha, json<Recipe>, allowFetch) }
+      : { kind: 'user' as const, user: await this.cached(sha, json<UserData>, allowFetch) })
+    const recipes = loaded.flatMap((item) => item.kind === 'recipe' ? [item.recipe] : [])
+    const users = loaded.flatMap((item) => item.kind === 'user' ? [[item.user.id, item.user] as const] : [])
+    const images = await mapLimited(recipes, readLimit, async ({ image }) => {
       const sha = image && snapshot[image.path]
       if (!image || !sha) return null
       const blob = await this.cached(sha, (bytes) => new Blob([bytes], { type: image.mime }), allowFetch)
       return [image.path, blob] as const
-    }))
+    })
     return { snapshot, recipes, users: Object.fromEntries(users), images: Object.fromEntries(images.filter((image) => image !== null)) }
   }
 
@@ -145,9 +163,19 @@ export class LibraryStore {
 
   sync = (): Promise<boolean> => {
     if (this.paused) return Promise.resolve(false)
-    if (this.active) return this.active
-    this.active = this.refresh().finally(() => { this.active = undefined })
-    return this.active
+    return this.active ??= this.refreshPending()
+  }
+
+  private async refreshPending() {
+    try {
+      let synced: boolean
+      do {
+        synced = await this.refresh()
+      } while (synced && !this.paused && this.state.outbox.size)
+      return synced
+    } finally {
+      this.active = undefined
+    }
   }
 
   private async refresh() {

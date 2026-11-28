@@ -2,18 +2,24 @@ import { Dialog } from '@base-ui/react/dialog'
 import { ArrowLeft, ArrowRight, Bell, Check, ClipboardList, Timer, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
-import type { Recipe } from '../../shared/recipe'
-import { today } from './food'
+import type { Recipe, TmSetting } from '../../shared/recipe'
+import { durationLabel, today } from './food'
 import { LibraryStore, userFor } from './library-store'
-import { Ingredients, readLocal, StepContent, useChecklist } from './recipe-parts'
+import { Ingredients, readLocal, StepContent, TmSettingValues, useChecklist } from './recipe-parts'
 import { cookHref, recipeHref } from './router'
 import { Confirmation, StandIn } from './ui'
 
 interface KitchenTimer { id: string; end: number; label: string; alerted?: boolean }
 
+const clockSeconds = new Intl.NumberFormat('pl', { minimumIntegerDigits: 2, maximumFractionDigits: 3 })
+
+function clockLabel(seconds: number) {
+  const ms = Math.round(seconds * 1000)
+  return Math.floor(ms / 60_000) + ':' + clockSeconds.format((ms % 60_000) / 1000)
+}
+
 function countdown(end: number, now: number) {
-  const left = Math.max(0, Math.ceil((end - now) / 1000))
-  return Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+  return clockLabel(Math.max(0, Math.ceil((end - now) / 1000)))
 }
 
 function useTimers(recipeId: Recipe['id']) {
@@ -76,6 +82,25 @@ function useTimers(recipeId: Recipe['id']) {
   }
 }
 
+function SettingsCard({ settings, onTimer }: {
+  settings: TmSetting[]
+  onTimer: (seconds: number, label: string) => void
+}) {
+  return <section className="cook-settings" aria-labelledby="cook-settings-title">
+    <h2 id="cook-settings-title" lang="pl">Ustawienia</h2>
+    <ul>{settings.map((setting, index) => {
+      const seconds = setting.durationSec
+      return <li key={index} className="cook-setting">
+        <TmSettingValues setting={setting} />
+        {seconds !== null && seconds > 0 && <button type="button" lang="pl" className="button primary cook-start tabular-nums"
+          onClick={() => onTimer(seconds, durationLabel(seconds))}>
+          Start {clockLabel(seconds)}
+        </button>}
+      </li>
+    })}</ul>
+  </section>
+}
+
 function useWakeLock() {
   useEffect(() => {
     let active = true
@@ -108,6 +133,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   const steps = recipe.stepGroups.flatMap(({ title, steps }) => steps.map((step) => ({ title, step })))
   const position = Math.min(index, steps.length || 1)
   const step = steps[position - 1]
+  const settings = step?.step.segments.flatMap((segment) => segment.kind === 'tm' ? [segment.setting] : []) ?? []
   const checklist = useChecklist(recipe.id)
   const clock = useTimers(recipe.id)
   const reduced = useReducedMotion()
@@ -140,7 +166,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   }, [navigate])
 
   function onPointerDown(event: PointerEvent) {
-    touch.current = event.pointerType === 'touch' && !(event.target instanceof Element && event.target.closest('button'))
+    touch.current = event.pointerType === 'touch' && !(event.target instanceof Element && event.target.closest('button, .tm-pill'))
       ? { x: event.clientX, y: event.clientY } : null
   }
   function onPointerUp(event: PointerEvent) {
@@ -186,6 +212,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
               transition={{ duration: reduced ? 0 : 0.09, ease: 'easeOut' }}>
               {step.title && <h2>{step.title}</h2>}
               <p><StepContent step={step.step} onTimer={clock.start} /></p>
+              {settings.length > 0 && <SettingsCard settings={settings} onTimer={clock.start} />}
             </motion.div>
           </AnimatePresence>
         </> : <StandIn icon={<ClipboardList />} title="Brak kroków przygotowania"><a className="button secondary" href={recipeHref(recipe.id)}>Wróć do przepisu</a></StandIn>}

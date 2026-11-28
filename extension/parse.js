@@ -2,8 +2,10 @@ var Cookidoo = (() => {
   const units = { "sek.": 1, sec: 1, s: 1, "min.": 60, min: 60, "godz.": 3600, h: 3600, "std.": 3600 }
   const speedWords = ["obr.", "speed", "Stufe"]
   const glyphRegistry = { e001: { mode: "dough" } }
+  const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
   const number = "\\d+(?:[.,]\\d+)?"
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
+  const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
   const durationPattern = new RegExp(
     "(?<![\\d.,])(" + number + ")(?:\\s*[-–—]\\s*(" + number + "))?\\s*(" +
     alternatives(Object.keys(units)) + ")(?![\\p{L}\\d])", "giu"
@@ -42,7 +44,11 @@ var Cookidoo = (() => {
     const temperature = raw.match(/(\d+\s*°\s*[CF])|\bVaroma\b/iu)?.[0].replace(/\s+/g, "") ?? null
     const speedMatch = raw.match(speedPattern)
     const speed = speedMatch?.slice(1).filter(Boolean).map(part => part.replace(",", ".")).join("–") ?? null
-    const setting = { raw, durationSec: durationSeconds(raw), temperature, speed, reverse: false, mode: null, glyphs }
+    const modeWord = raw.match(modePattern)?.[0].toLowerCase()
+    const setting = {
+      raw, durationSec: durationSeconds(raw), temperature, speed, reverse: false,
+      mode: modeWords[modeWord] ?? null, glyphs
+    }
     for (const code of glyphs) Object.assign(setting, glyphRegistry[code])
     return setting
   }

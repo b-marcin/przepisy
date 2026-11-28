@@ -79,15 +79,21 @@ export function createGitHub({ token, repo }) {
     const current = await getFile(recipePath)
     const message = (current ? "Zaktualizuj przepis: " : "Dodaj przepis: ") + recipe.title
     let image = null
+    let withoutPhoto = false
     if (imageUrl) {
-      const { mime, extension, content } = await fetchPhoto(imageUrl)
-      const path = "images/" + recipe.id + "." + extension
-      await putFile(path, content, message, (await getFile(path))?.sha)
-      image = { path, mime, width: null, height: null }
+      try {
+        const { mime, extension, content } = await fetchPhoto(imageUrl)
+        const path = "images/" + recipe.id + "." + extension
+        await putFile(path, content, message, (await getFile(path))?.sha)
+        image = { path, mime, width: null, height: null }
+      } catch {
+        withoutPhoto = true
+      }
     }
     setStep("recipe")
     const json = JSON.stringify({ ...recipe, image }, null, 2) + "\n"
     await putFile(recipePath, toBase64(new TextEncoder().encode(json)), message, current?.sha)
+    return { withoutPhoto }
   }
 
   return { checkConnection, getFile, putFile, saveRecipe }

@@ -38,7 +38,12 @@ const settings = [
   ["DE hours and minutes", "1 Std. 2 Min.", 3720, null, null],
   ["range", "9-10 min", 600, null, null],
   ["range with spaces", "1,5 – 2 min", 120, null, null],
-  ["dough glyph", " Ciasto \ue001/3 min ", 180, null, null, ["e001"], "dough", "Ciasto /3 min"],
+  ["dough glyph", " 3 min /\ue001 ", 180, null, null, ["e001"], "dough", "3 min /"],
+  ["PL turbo word", "Turbo/1 sek./2 razy", 1, null, null, [], "turbo"],
+  ["DE dough word", "Teig /2 Min.", 120, null, null, [], "dough"],
+  ["PL dough word", "ciasto /3 min", 180, null, null, [], "dough"],
+  ["EN dough word", "DOUGH/3 min", 180, null, null, [], "dough"],
+  ["mode word boundary", "Sauerteig /2 Min.", 120, null, null],
   ["unknown glyphs", "5 s \ue002\u{F0001} /speed 1", 5, null, "1", ["e002", "f0001"], null, "5 s /speed 1"],
   ["no settings", "do smaku", null, null, null]
 ]

@@ -66,7 +66,8 @@ export function render(state) {
         '<progress max="2" value="' + (image ? 1 : 2) + '" aria-label="Etap zapisu"></progress>')
     }
     case "saved":
-      return panel("Przepis zapisany", "", link(state.appUrl, "Otwórz w aplikacji"),
+      return panel("Przepis zapisany", state.withoutPhoto ? "Zapisano bez zdjęcia" : "",
+        link(state.appUrl, "Otwórz w aplikacji"),
         '<span class="state-icon" aria-hidden="true">✓</span>')
     case "error":
       return panel("Nie udało się " + (state.duringSave ? "zapisać przepisu" : "otworzyć przepisu"),
@@ -95,10 +96,10 @@ function runPopup(root) {
         const { parsed, appUrl, client } = capture
         const setStep = step => show({ type: "saving", step })
         setStep(parsed.imageUrl ? "image" : "recipe")
-        await client.saveRecipe(parsed, setStep)
+        const { withoutPhoto } = await client.saveRecipe(parsed, setStep)
         const recipeUrl = new URL(appUrl)
         recipeUrl.hash = "/r/" + parsed.recipe.id
-        show({ type: "saved", appUrl: recipeUrl.href })
+        show({ type: "saved", appUrl: recipeUrl.href, withoutPhoto })
         return
       }
 

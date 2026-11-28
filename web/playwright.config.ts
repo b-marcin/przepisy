@@ -1,5 +1,4 @@
 import { defineConfig } from '@playwright/test'
-import { randomUUID } from 'node:crypto'
 
 const url = 'http://127.0.0.1:4174/przepisy/'
 const sizes = {
@@ -7,11 +6,8 @@ const sizes = {
   desktop: { width: 1280, height: 800 },
 } as const
 
-process.env.PRZEPISY_E2E_SERVER_KEY ??= randomUUID()
-
 export default defineConfig({
   testDir: './e2e',
-  globalTeardown: './e2e/server.ts',
   fullyParallel: true,
   workers: 2,
   reporter: 'list',
@@ -25,6 +21,10 @@ export default defineConfig({
       }))),
     { name: 'layout', testMatch: '**/layout.spec.ts' },
   ],
-  webServer: { command: 'node e2e/server.ts', url },
+  webServer: {
+    command: 'npm run dev -- --host 127.0.0.1 --port 4174 --strictPort',
+    url,
+    reuseExistingServer: !process.env.CI,
+  },
 })
 

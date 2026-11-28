@@ -9,10 +9,18 @@ test('układ biblioteki w trzech szerokościach przeglądu wizualnego', async ({
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(width)
     expect(await page.locator('.library-grid').evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(' ').length)).toBe(columns)
     await page.evaluate(() => document.fonts.ready.then(() => undefined))
+    const filters = page.locator('.filter-row')
     if (width === 375) {
-      const favorite = (await page.getByRole('button', { name: 'Ulubione' }).boundingBox())!
-      const time = (await page.getByRole('button', { name: 'Do 30 min' }).boundingBox())!
-      expect(favorite.y).toBe(time.y)
+      const chips = filters.locator('.chip')
+      const tops = await chips.evaluateAll((elements) =>
+        elements.map((element) => Math.round(element.getBoundingClientRect().top)))
+      expect(tops.length).toBeGreaterThan(4)
+      expect(new Set(tops).size).toBe(1)
+      expect(await filters.evaluate((row) => row.scrollWidth - row.clientWidth)).toBeGreaterThan(8)
+      expect((await chips.first().boundingBox())?.x).toBe(16)
+      await expect(filters).toHaveCSS('scroll-padding-inline-start', '16px')
+    } else {
+      await expect(filters).toHaveCSS('flex-wrap', 'wrap')
     }
     await page.screenshot({ path: resolve('../out/screens', 'layout-' + width + '.png'), fullPage: true })
   }

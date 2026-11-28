@@ -1,6 +1,6 @@
 import { Checkbox } from '@base-ui/react/checkbox'
-import { Check, Clock3, Gauge, RotateCcw, Thermometer, Wheat } from 'lucide-react'
-import { useState } from 'react'
+import { Check, Clock3, Gauge, RotateCcw, SlidersHorizontal, Thermometer, Wheat, Zap, type LucideIcon } from 'lucide-react'
+import { Fragment, useState } from 'react'
 import type { Recipe, Step, TmSetting } from '../../shared/recipe'
 import { detectDurations, durationLabel, matchesIngredient } from './food'
 import { cn } from './ui'
@@ -55,20 +55,61 @@ export function Ingredients({ recipe, checklist, step }: {
   </>
 }
 
-const modes: Record<NonNullable<TmSetting['mode']>, string> = { dough: 'Ciasto', turbo: 'Turbo', steam: 'Para', other: 'Program' }
+interface SettingPart {
+  key: string
+  label: string
+  icon: LucideIcon
+  lang?: 'pl'
+  prefix?: string
+}
 
-function Setting({ setting, onTimer }: { setting: TmSetting; onTimer?: (seconds: number, label: string) => void }) {
-  if (!onTimer) return <span className="setting-inline tabular-nums">{setting.raw}</span>
-  const { durationSec, temperature, speed, reverse, mode } = setting
-  const duration = durationSec ? durationLabel(durationSec) : null
-  return <span className="setting-group tabular-nums">
-    {durationSec && duration && <button type="button" className="time-chip" aria-label={'Uruchom minutnik: ' + duration} onClick={() => onTimer(durationSec, duration)} lang="pl"><Clock3 size={19} aria-hidden="true" />{duration}</button>}
-    {temperature && <span className="setting-pill" title="Temperatura"><Thermometer size={19} aria-hidden="true" />{temperature}</span>}
-    {speed && <span className="setting-pill" lang="pl"><Gauge size={19} aria-hidden="true" />{speed === 'spoon' ? 'Łyżka' : 'Obr. ' + speed}</span>}
-    {reverse && <span className="setting-pill" lang="pl"><RotateCcw size={19} aria-hidden="true" />Wstecz</span>}
-    {mode && <span className="setting-pill" lang="pl"><Wheat size={19} aria-hidden="true" />{modes[mode]}</span>}
-    {(!duration && !temperature && !speed && !reverse && !mode || /\b(?:times|razy|mal)\b/i.test(setting.raw)) &&
-      <span className="setting-inline">{setting.raw}</span>}
+function settingParts(setting: TmSetting): SettingPart[] {
+  const parts: SettingPart[] = []
+  if (setting.durationSec !== null) parts.push({
+    key: 'duration', icon: Clock3, label: durationLabel(setting.durationSec), lang: 'pl',
+  })
+  if (setting.temperature !== null) parts.push({
+    key: 'temperature', icon: Thermometer, label: setting.temperature, prefix: 'Temperatura', lang: 'pl',
+  })
+  if (setting.speed !== null) parts.push({
+    key: 'speed', icon: Gauge, lang: 'pl', prefix: 'Obroty',
+    label: setting.speed === 'spoon' ? 'łyżka' : setting.speed,
+  })
+  if (setting.reverse) parts.push({ key: 'reverse', icon: RotateCcw, label: 'wsteczne', lang: 'pl' })
+  if (setting.mode === 'dough') parts.push({ key: 'mode', icon: Wheat, label: 'Ciasto', lang: 'pl' })
+  else if (setting.mode === 'turbo') parts.push({ key: 'mode', icon: Zap, label: 'Turbo', lang: 'pl' })
+  else if (setting.mode !== null) parts.push({ key: 'mode', icon: SlidersHorizontal, label: setting.raw })
+  return parts
+}
+
+function TmSettingPill({ setting, onTimer }: {
+  setting: TmSetting
+  onTimer?: (seconds: number, label: string) => void
+}) {
+  const parts = settingParts(setting)
+  if (!parts.length) return <span className="tm-raw">{setting.raw}</span>
+  const seconds = setting.durationSec
+  return <span className="tm-pill inline-flex whitespace-nowrap tabular-nums">
+    {parts.map((part) => part.key === 'duration' && onTimer && seconds !== null && seconds > 0
+      ? <button key={part.key} type="button" className="tm-part tm-time" lang="pl"
+        aria-label={'Uruchom minutnik: ' + part.label} onClick={() => onTimer(seconds, part.label)}>
+        <Clock3 size={16} aria-hidden="true" />{part.label}
+      </button>
+      : <TmSettingValue key={part.key} part={part} />)}
+  </span>
+}
+
+function TmSettingValue({ part: { icon: Icon, label, lang, prefix }, size = 16 }: { part: SettingPart; size?: number }) {
+  return <span className="tm-part" lang={lang}>
+    {prefix && <span className="sr-only">{prefix} </span>}
+    <Icon size={size} aria-hidden="true" />{label}
+  </span>
+}
+
+export function TmSettingValues({ setting }: { setting: TmSetting }) {
+  const parts = settingParts(setting)
+  return <span className="tm-large tabular-nums">
+    {parts.length ? parts.map((part) => <TmSettingValue key={part.key} part={part} size={24} />) : setting.raw}
   </span>
 }
 
@@ -82,8 +123,22 @@ function StepText({ text, onTimer }: { text: string; onTimer: (seconds: number, 
   })}{text.slice(offset)}</>
 }
 
+const followsPill = /^[.,;)]+/u
+const repetitions = /(?:^|\/)\s*(\d+\s*(?:times?|razy|raz|mal))(?=\s*(?:\/|$))/iu
+
 export function StepContent({ step, onTimer }: { step: Step; onTimer?: (seconds: number, label: string) => void }) {
-  return <>{step.segments.map((segment, index) => segment.kind === 'tm'
-    ? <Setting key={index} setting={segment.setting} onTimer={onTimer} />
-    : onTimer ? <StepText key={index} text={segment.text} onTimer={onTimer} /> : segment.text)}</>
+  return <>{step.segments.map((segment, index) => {
+    if (segment.kind === 'text') {
+      const text = step.segments[index - 1]?.kind === 'tm' ? segment.text.replace(followsPill, '') : segment.text
+      if (!text) return null
+      return onTimer ? <StepText key={index} text={text} onTimer={onTimer} /> : <Fragment key={index}>{text}</Fragment>
+    }
+    const next = step.segments[index + 1]
+    const mark = next?.kind === 'text' ? next.text.match(followsPill)?.[0] : undefined
+    const repeat = segment.setting.mode === 'turbo' ? segment.setting.raw.match(repetitions)?.[1] : undefined
+    return <span key={index} className="tm-run inline-flex whitespace-nowrap">
+      <TmSettingPill setting={segment.setting} onTimer={onTimer} />
+      {(repeat || mark) && <span>{repeat && '\u00a0(' + repeat + ')'}{mark}</span>}
+    </span>
+  })}</>
 }
