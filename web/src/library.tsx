@@ -111,7 +111,7 @@ function isSort(value: unknown): value is LibraryView['sort'] {
   return typeof value === 'string' && Object.hasOwn(sorters, value)
 }
 
-export function Library({ store }: { store: LibraryStore }) {
+export function Library({ store, welcome }: { store: LibraryStore; welcome?: ReactNode }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const { query, favorite, time, difficulty: selectedDifficulty, category: selectedCategory, tags, sort } = useSyncExternalStore(subscribeView, getView)
   const [difficultyOpen, setDifficultyOpen] = useState(false)
@@ -201,6 +201,7 @@ export function Library({ store }: { store: LibraryStore }) {
           </button>
         </p>
       </div>
+      {welcome}
       {auth ? <StandIn icon={<KeyRound size={25} />} title="Brak dostępu do biblioteki">
         <p className="muted">Sprawdź token i nazwę repozytorium.</p>
         <a href={settingsHref} className="button primary">Otwórz ustawienia</a>

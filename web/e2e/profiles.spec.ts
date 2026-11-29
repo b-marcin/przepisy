@@ -49,7 +49,7 @@ test('wybór profilu i prywatne listy użytkownika', async ({ page }, info) => {
 
 async function connect(page: Page, token: string) {
   await page.getByLabel('Token dostępu').fill(token)
-  await page.getByRole('button', { name: 'Połącz', exact: true }).click()
+  await page.getByRole('form', { name: 'Połączenie z GitHubem' }).getByRole('button', { name: 'Połącz', exact: true }).click()
 }
 
 async function expectTokenAbsent(page: Page, token: string) {
