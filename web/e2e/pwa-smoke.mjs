@@ -36,7 +36,7 @@ try {
     await page.goto(address)
     await expect(page.getByRole('heading', { name: 'Połącz bibliotekę' })).toBeVisible()
     await page.getByLabel('Token dostępu').fill('pwa-smoke-placeholder')
-    await page.getByRole('button', { name: 'Połącz', exact: true }).click()
+    await page.getByRole('form', { name: 'Połączenie z GitHubem' }).getByRole('button', { name: 'Połącz', exact: true }).click()
     await page.getByRole('button', { name: 'Olek Użytkownik' }).click()
     await expect(page.getByText('1 przepis', { exact: true })).toBeVisible()
     await expect(page.getByText('Zsynchronizowano', { exact: true })).toBeVisible()

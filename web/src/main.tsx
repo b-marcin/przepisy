@@ -2,14 +2,16 @@ import '@fontsource-variable/inter'
 import '@fontsource-variable/fraunces'
 import './style.css'
 import { BookOpen } from 'lucide-react'
-import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Library } from './library'
 import type { ProfileId } from '../../shared/recipe'
+import { decodeInvite } from './invite'
+import { InvitePage, InviteWelcome, showsHomeScreenHint, type InviteRequest } from './invite-page'
 import { deviceProfile, LibraryStore, listsFor } from './library-store'
 import { RecipePage } from './recipe-page'
 import { readLocal } from './recipe-parts'
-import { libraryHref, listRouteHref, routeKey, settingsHref, useRoute, useRouteScroll, type ListRoute } from './router'
+import { libraryHref, listRouteHref, routeKey, settingsHref, subscribeToInviteRoute, takeInviteRoute, useRoute, useRouteScroll, type ListRoute } from './router'
 import { ListsPage, ListPage } from './lists'
 import { favoriteListId, isProfileId } from './profiles'
 import { Settings, type Connection, type Theme } from './settings'
@@ -34,6 +36,12 @@ const noSubscription = () => () => {}
 const noState = () => null
 
 function App() {
+  const [invite, setInvite] = useState<InviteRequest | null>(() => {
+    const route = takeInviteRoute()
+    return route && { invite: decodeInvite(route.payload) }
+  })
+  const [inviteRevision, setInviteRevision] = useState(0)
+  const [welcome, setWelcome] = useState<{ name: string; homeScreenHint: boolean } | null>(null)
   const [connection, setConnection] = useState<Connection | null>(() => readLocal(connectionKey, null))
   const [profile, setProfile] = useState<ProfileId | null>(() => {
     const value = readLocal<unknown>(profileKey, null)
@@ -47,7 +55,8 @@ function App() {
   const { route, origin } = useRoute()
   const key = routeKey(route)
   const needsSetup = !store || (state?.catalogue && !deviceProfile(state))
-  useRouteScroll(route, !!state?.catalogue && !needsSetup && (route.kind !== 'library' || state.status.kind !== 'authError'))
+  const configured = !!connection && !!profile
+  useRouteScroll(route, !invite && !!state?.catalogue && !needsSetup && (route.kind !== 'library' || state.status.kind !== 'authError'))
 
   function pick(id: ProfileId | null) {
     if (id) localStorage.setItem(profileKey, JSON.stringify(id))
@@ -55,7 +64,21 @@ function App() {
     setProfile(id)
   }
 
-  useEffect(() => store?.watch(), [store])
+  function connect(next: Connection | null, newProfile: ProfileId | null = null) {
+    if (next) localStorage.setItem(connectionKey, JSON.stringify(next))
+    else localStorage.removeItem(connectionKey)
+    pick(newProfile)
+    setConnection(next)
+    setWelcome(null)
+  }
+
+  useLayoutEffect(() => subscribeToInviteRoute((route) => {
+    if (route) setInviteRevision((revision) => revision + 1)
+    setInvite(route && { invite: decodeInvite(route.payload) })
+  }), [])
+
+  const watchingStore = !invite || configured ? store : null
+  useEffect(() => watchingStore?.watch(), [watchingStore])
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     const tags = document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')
@@ -63,17 +86,25 @@ function App() {
       tag.content = (theme === 'system' ? index === 1 : theme === 'dark') ? '#0c0a09' : '#fafaf9'
     })
   }, [theme])
+  if (invite) return <InvitePage key={inviteRevision} request={invite} configured={configured}
+    profileName={state?.catalogue?.profiles?.find(({ id }) => id === profile)?.name}
+    onExit={() => { setInvite(null); location.hash = connection ? libraryHref : settingsHref }}
+    onAccept={({ repo, token }, member) => {
+      connect({ repo, token }, member.id)
+      setWelcome({ name: member.name, homeScreenHint: showsHomeScreenHint() })
+      setInvite(null)
+      location.hash = libraryHref
+    }} />
   if (route.kind === 'settings' || !store || needsSetup) return <Settings connection={connection} theme={theme} store={store}
+    onInvite={setInvite}
     onProfile={(id) => { store?.view(null); pick(id); location.hash = libraryHref }}
     onTheme={(value) => { localStorage.setItem(themeKey, JSON.stringify(value)); setTheme(value) }}
     onConnect={(next) => {
-      if (next) localStorage.setItem(connectionKey, JSON.stringify(next))
-      else localStorage.removeItem(connectionKey)
-      pick(null)
-      setConnection(next)
+      connect(next)
       if (next) location.hash = settingsHref
     }} />
-  if (route.kind === 'library') return <Library store={store} />
+  if (route.kind === 'library') return <Library store={store}
+    welcome={welcome && <InviteWelcome {...welcome} onDismiss={() => setWelcome(null)} />} />
   if (route.kind === 'lists') return <ListsPage store={store} />
   if (route.kind === 'list') return <ListPage key={key} store={store} profileId={route.profile} id={route.id} />
   return <RecipeRoute key={key + ':' + (profile ?? '')} route={route} store={store} origin={origin} />

@@ -4,6 +4,8 @@ import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Profile, ProfileId } from '../../shared/recipe'
+import { InviteDialog } from './invite-dialog'
+import { InvitePasteForm, type InviteRequest } from './invite-page'
 import { canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
 import { activeProfiles, profileFile } from './profiles'
 import { GitHubSource } from './source'
@@ -19,9 +21,10 @@ const themes = [
   { value: 'dark', label: 'Ciemny', Icon: Moon },
 ]
 
-export function Settings({ connection, store, theme, onTheme, onConnect, onProfile }: {
+export function Settings({ connection, store, theme, onTheme, onConnect, onProfile, onInvite }: {
   connection: Connection | null; store: LibraryStore | null; theme: Theme
   onTheme: (theme: Theme) => void; onConnect: (connection: Connection | null) => void; onProfile: (id: ProfileId) => void
+  onInvite: (request: InviteRequest) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -32,7 +35,8 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
     <main className="shell settings-page">
       <div className="settings-heading"><h1>{store ? 'Ustawienia' : 'Połącz bibliotekę'}</h1></div>
       {store && <ProfilePicker store={store} connection={connection} onProfile={onProfile} />}
-      {store && <PeopleSettings store={store} />}
+      {store && <PeopleSettings store={store} connection={connection} />}
+      {!connection && <section className="settings-panel invite-paste-panel"><InvitePasteForm onInvite={onInvite} disabled={connecting} /></section>}
       <section className="settings-panel">
         <h2>Połączenie z GitHubem</h2>
         {!connection && <ol className="setup-steps">
@@ -98,7 +102,7 @@ function ConnectionForm({ connection, connecting, disabled, onConnecting, onCanc
     }
   }
 
-  return <form className="connection-form" onSubmit={(event) => void connect(event)}>
+  return <form className="connection-form" aria-label="Połączenie z GitHubem" onSubmit={(event) => void connect(event)}>
     <label>Token dostępu<input type="password" name="token" autoComplete="off" spellCheck={false} autoFocus={!!connection} required /></label>
     <label>Repozytorium<input name="repo" autoComplete="off" autoCapitalize="none" spellCheck={false}
       defaultValue={connection?.repo ?? defaultRepo} required /></label>
@@ -160,7 +164,7 @@ function ProfilePicker({ store, connection, onProfile }: {
   </section>
 }
 
-function PeopleSettings({ store }: { store: LibraryStore }) {
+function PeopleSettings({ store, connection }: { store: LibraryStore; connection: Connection | null }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const headingId = useId()
   const hiddenId = useId()
@@ -184,6 +188,7 @@ function PeopleSettings({ store }: { store: LibraryStore }) {
       {activeProfiles(profiles).map((profile) => <li className="person-row" key={profile.id}>
         <div className="person-identity"><ProfileIdentity profile={profile} /></div>
         <div className="person-actions">
+          {connection && profile.role === 'member' && <InviteDialog profile={profile} connection={connection} />}
           <RenamePerson profile={profile} save={(name) => store.renameProfile(profile.id, name)} />
           {profile.role === 'member' && <Confirmation trigger="Ukryj" title={`Ukryć ${profile.name}?`}
             description={`${profile.name} zniknie z wyboru profilu. Ulubione, oceny i listy zostają zapisane i wrócą po przywróceniu.`}

@@ -2,16 +2,16 @@ import { readFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { ProfilesFile } from '../../shared/recipe'
 
-const config: ProfilesFile = JSON.parse(readFileSync(new URL('../../fixtures/data/profiles.json', import.meta.url), 'utf8'))
+export const profilesFixture: ProfilesFile = JSON.parse(readFileSync(new URL('../../fixtures/data/profiles.json', import.meta.url), 'utf8'))
 
 export const profileSnapshot = { 'profiles.json': 'e2e-profiles' }
 export const accessToken = 'fixture-access-token-634196'
 export const replacementToken = 'fixture-replacement-token-520447'
 
-export async function mockGitHubProfiles(page: Page) {
+export async function mockGitHubProfiles(page: Page, profiles = profilesFixture) {
   const profileWrites: ProfilesFile[] = []
   let sha = profileSnapshot['profiles.json']
-  let file = config
+  let file = profiles
   const blobs = new Map([[sha, file]])
   await page.route('https://api.github.com/graphql', (route) => route.fulfill({ status: 403, json: {} }))
   await page.route('https://api.github.com/repos/b-marcin/przepisy-data/**', (route) => {
@@ -41,10 +41,10 @@ export async function mockGitHubProfiles(page: Page) {
     }
     return route.abort()
   })
-  return { original: config, profileWrites }
+  return { original: profiles, profileWrites }
 }
 
 export async function adminDevice(page: Page) {
   await page.addInitScript(() => localStorage.setItem('przepisy:device-profile', JSON.stringify('ala')))
-  await page.route('**/__fixtures/blob/e2e-profiles', (route) => route.fulfill({ json: config }))
+  await page.route('**/__fixtures/blob/e2e-profiles', (route) => route.fulfill({ json: profilesFixture }))
 }
