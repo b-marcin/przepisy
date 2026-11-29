@@ -1,4 +1,5 @@
-import type { RecipeList, UserData } from '../../shared/recipe'
+import type { ProfilesFile, RecipeList, UserData } from '../../shared/recipe'
+import { assertRetains, invalidProfiles, profileFile, requireProfiles } from './profiles'
 import { readTextsViaBlobs, type LibrarySource, type Snapshot, type TreeSnapshot } from './source'
 
 const endpoint = import.meta.env.BASE_URL + '__fixtures/'
@@ -29,12 +30,33 @@ export class DevSource implements LibrarySource {
     return readTextsViaBlobs((sha) => this.readBlob(sha), shas)
   }
 
-  async write(path: string, data: UserData | RecipeList) {
+  private async makeBlob(data: UserData | RecipeList | ProfilesFile) {
     const bytes = new TextEncoder().encode(JSON.stringify(data))
     const digest = await crypto.subtle.digest('SHA-1', bytes)
     const sha = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
-    this.writes.set(path, { sha, bytes })
-    return sha
+    return { sha, bytes }
+  }
+
+  async write(path: string, data: UserData | RecipeList) {
+    const blob = await this.makeBlob(data)
+    this.writes.set(path, blob)
+    return blob.sha
+  }
+
+  async updateProfiles(apply: (current: ProfilesFile) => ProfilesFile) {
+    for (;;) {
+      const local = this.writes.get(profileFile)
+      const sha = local?.sha ?? (await this.snapshot()).files[profileFile]
+      if (!sha) throw new Error(invalidProfiles)
+      const bytes = local?.bytes ?? await this.readBlob(sha)
+      const current = requireProfiles(new TextDecoder().decode(bytes))
+      const file = apply(structuredClone(current))
+      assertRetains(current, file)
+      const blob = await this.makeBlob(file)
+      if (local !== this.writes.get(profileFile)) continue
+      this.writes.set(profileFile, blob)
+      return { sha: blob.sha, file }
+    }
   }
 
   async delete(path: string) {

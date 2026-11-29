@@ -4,7 +4,8 @@ import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Profile, ProfileId } from '../../shared/recipe'
-import { deviceProfile, type LibraryStore } from './library-store'
+import { canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
+import { activeProfiles, profileFile } from './profiles'
 import { GitHubSource } from './source'
 import { Avatar, Confirmation, Header } from './ui'
 
@@ -31,6 +32,7 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
     <main className="shell settings-page">
       <div className="settings-heading"><h1>{store ? 'Ustawienia' : 'Połącz bibliotekę'}</h1></div>
       {store && <ProfilePicker store={store} connection={connection} onProfile={onProfile} />}
+      {store && <PeopleSettings store={store} />}
       <section className="settings-panel">
         <h2>Połączenie z GitHubem</h2>
         {!connection && <ol className="setup-steps">
@@ -138,7 +140,7 @@ function ProfilePicker({ store, connection, onProfile }: {
   </section>
   return <section className="settings-panel">
     <h2>Kto używa tego urządzenia?</h2>
-    {profiles ? <ul className="profile-options">{profiles.map((profile, index) => <li key={profile.id}>
+    {profiles ? <ul className="profile-options">{activeProfiles(profiles).map((profile, index) => <li key={profile.id}>
       <button type="button" className="profile-option" aria-pressed={own?.id === profile.id} autoFocus={unlocked && index === 0} onClick={() => {
         setUnlockedStore(null)
         onProfile(profile.id)
@@ -156,6 +158,98 @@ function ProfilePicker({ store, connection, onProfile }: {
     </div> : <p className="muted" role="status">{state.status.kind === 'offline' ? 'Połącz się z internetem, aby pobrać profile.'
       : state.status.kind === 'error' ? state.status.message : 'Pobieranie profili…'}</p>}
   </section>
+}
+
+function PeopleSettings({ store }: { store: LibraryStore }) {
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const headingId = useId()
+  const hiddenId = useId()
+  const [archiveError, setArchiveError] = useState<string>()
+  const profiles = profilesFor(state)
+  if (!profiles || !canManageProfiles(state)) return null
+  const hidden = profiles.filter(({ archived }) => archived)
+  const pending = state.outbox.get(profileFile)?.kind === 'profiles'
+
+  function archive(id: ProfileId, archived: boolean) {
+    setArchiveError(store.setProfileArchived(id, archived).error)
+  }
+
+  return <section className="settings-panel people-panel" aria-labelledby={headingId}>
+    <div className="people-heading">
+      <h2 id={headingId}>Osoby</h2>
+      <p className="people-status muted" role="status">{pending && (state.status.kind === 'offline'
+        ? 'Zmiana zostanie wysłana po połączeniu z internetem.' : 'Zapisywanie…')}</p>
+    </div>
+    <ul className="people-list">
+      {activeProfiles(profiles).map((profile) => <li className="person-row" key={profile.id}>
+        <div className="person-identity"><ProfileIdentity profile={profile} /></div>
+        <div className="person-actions">
+          <RenamePerson profile={profile} save={(name) => store.renameProfile(profile.id, name)} />
+          {profile.role === 'member' && <Confirmation trigger="Ukryj" title={`Ukryć ${profile.name}?`}
+            description={`${profile.name} zniknie z wyboru profilu. Ulubione, oceny i listy zostają zapisane i wrócą po przywróceniu.`}
+            action="Ukryj" onConfirm={() => archive(profile.id, true)} />}
+        </div>
+      </li>)}
+    </ul>
+    {hidden.length > 0 && <div className="people-group">
+      <h3 id={hiddenId}>Ukryte osoby</h3>
+      <ul className="people-list" aria-labelledby={hiddenId}>
+        {hidden.map((profile) => <li className="person-row" key={profile.id}>
+          <div className="person-identity"><ProfileIdentity profile={profile} /></div>
+          <button className="button secondary" onClick={() => archive(profile.id, false)}>Przywróć</button>
+        </li>)}
+      </ul>
+    </div>}
+    {archiveError && <p className="field-error" role="alert">{archiveError}</p>}
+    <ProfileNameForm save={(name) => store.addProfile(name)} />
+  </section>
+}
+
+function ProfileNameForm({ save, initialName, onSaved }: {
+  save: (name: string) => { error?: string }; initialName?: string; onSaved?: () => void
+}) {
+  const input = useRef<HTMLInputElement>(null)
+  const headingId = useId()
+  const errorId = useId()
+  const [error, setError] = useState<string>()
+  const renaming = initialName !== undefined
+
+  return <form className={renaming ? 'person-name-form' : 'person-name-form people-group'}
+    aria-labelledby={renaming ? undefined : headingId} onSubmit={(event) => {
+      event.preventDefault()
+      const form = event.currentTarget
+      const { error } = save(String(new FormData(form).get('name') ?? ''))
+      setError(error)
+      if (error) input.current?.focus()
+      else if (onSaved) onSaved()
+      else form.reset()
+    }}>
+    {!renaming && <h3 id={headingId}>Dodaj osobę</h3>}
+    <div className={renaming ? undefined : 'person-add-fields'}>
+      <label>Imię<input ref={input} name="name" defaultValue={initialName} autoComplete="off"
+        aria-invalid={!!error} aria-describedby={error ? errorId : undefined} onChange={() => setError(undefined)} /></label>
+      {!renaming && <button className="button primary">Dodaj</button>}
+    </div>
+    {error && <p className="field-error" id={errorId} role="alert">{error}</p>}
+    {renaming && <div className="dialog-actions">
+      <Dialog.Close type="button" className="button quiet">Anuluj</Dialog.Close>
+      <button className="button primary">Zapisz</button>
+    </div>}
+  </form>
+}
+
+function RenamePerson({ profile, save }: { profile: Profile; save: (name: string) => { error?: string } }) {
+  const [open, setOpen] = useState(false)
+  return <Dialog.Root open={open} onOpenChange={setOpen}>
+    <Dialog.Trigger className="button quiet">Zmień imię</Dialog.Trigger>
+    <Dialog.Portal>
+      <Dialog.Backdrop className="backdrop" />
+      <Dialog.Popup className="dialog">
+        <Dialog.Title className="dialog-title">Zmień imię</Dialog.Title>
+        <ProfileNameForm initialName={profile.name} save={save} onSaved={() => setOpen(false)} />
+      </Dialog.Popup>
+    </Dialog.Portal>
+  </Dialog.Root>
 }
 
 function ProfileUnlock({ token, onUnlock }: { token: string; onUnlock: () => void }) {
@@ -180,7 +274,7 @@ function ProfileUnlock({ token, onUnlock }: { token: string; onUnlock: () => voi
         }}>
           <label>Token dostępu<input ref={input} type="password" autoComplete="off" spellCheck={false}
             aria-invalid={invalid} aria-describedby={invalid ? errorId : undefined} /></label>
-          {invalid && <p className="profile-unlock-error" id={errorId} role="alert">Nieprawidłowy token.</p>}
+          {invalid && <p className="field-error" id={errorId} role="alert">Nieprawidłowy token.</p>}
           <div className="dialog-actions">
             <Dialog.Close type="button" className="button quiet">Anuluj</Dialog.Close>
             <button type="submit" className="button primary">Dalej</button>

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { RecipeId, UserData } from '../../shared/recipe'
+import type { ProfilesFile, RecipeId, UserData } from '../../shared/recipe'
+import { applyProfileChanges, newProfileId, requireProfiles } from './profiles'
 import { GitHubSource, RateLimitError } from './source'
 
 const source = new GitHubSource('token', 'owner', 'recipes')
@@ -8,6 +9,14 @@ const data: UserData = {
   schema: 1, id: 'r1' as RecipeId, note: 'Więcej mąki', favorite: true, rating: 4, cookedOn: [], updatedAt: '',
 }
 const response = (value: unknown, status = 200) => Response.json(value, { status })
+const original = requireProfiles('{"schema":1,"profiles":[{"id":"ala","name":"Ala","role":"admin"},{"id":"olek","name":"Olek","role":"member"}]}')
+const lucja = newProfileId('Łucja', new Set())
+const addLucja = (file: ProfilesFile) => applyProfileChanges(file, [{ kind: 'add', id: lucja, name: 'Łucja' }])
+const decodeBase64 = (value: string) => new TextDecoder().decode(Uint8Array.from(atob(value), (character) => character.charCodeAt(0)))
+const profilesResponse = (file: ProfilesFile, sha: string) => response({
+  sha, content: btoa(Array.from(new TextEncoder().encode(JSON.stringify(file)), (byte) => String.fromCharCode(byte)).join(''))
+    .replace(/.{24}/g, '$&\r\n '),
+})
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -63,6 +72,64 @@ describe('GitHubSource', () => {
     vi.stubGlobal('fetch', fetch)
     expect(await source.write('profiles/ala/user/r1.json', data, 'old')).toBe('new')
     expect(JSON.parse(fetch.mock.calls[2][1].body)).not.toHaveProperty('sha')
+  })
+})
+
+describe('updateProfiles', () => {
+  it('czyta i zapisuje wszystkie osoby z polskimi imionami przez Contents API', async () => {
+    const before = applyProfileChanges(original, [{ kind: 'rename', id: original.profiles[1].id, name: 'Żaneta' }])
+    const fetch = vi.fn().mockResolvedValueOnce(profilesResponse(before, 'latest'))
+      .mockResolvedValueOnce(response({ content: { sha: 'saved' } }))
+    vi.stubGlobal('fetch', fetch)
+    const expected = addLucja(before)
+    expect(await source.updateProfiles(addLucja)).toEqual({ sha: 'saved', file: expected })
+    expect(fetch.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])).toEqual(
+      ['GET', 'PUT'].map((method) => [root + '/contents/profiles.json', method]),
+    )
+    const { sha, content, message } = JSON.parse(fetch.mock.calls[1][1].body)
+    expect(sha).toBe('latest')
+    expect(message).toBe('Zaktualizuj profile')
+    expect(decodeBase64(content)).toBe(JSON.stringify(expected, null, 2) + '\n')
+  })
+
+  it.each([409, 422])('po konflikcie %i ponownie czyta i zachowuje dodaną zdalnie osobę', async (status) => {
+    const remote = applyProfileChanges(original, [{ kind: 'add', id: newProfileId('Ewa', new Set()), name: 'Ewa' }])
+    const fetch = vi.fn().mockResolvedValueOnce(profilesResponse(original, 'first'))
+      .mockResolvedValueOnce(response({}, status)).mockResolvedValueOnce(profilesResponse(remote, 'second'))
+      .mockResolvedValueOnce(response({ content: { sha: 'saved' } }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.updateProfiles(addLucja)).toEqual({ sha: 'saved', file: addLucja(remote) })
+    const attempts = fetch.mock.calls.filter(([, init]) => init.method === 'PUT').map(([, init]) => JSON.parse(init.body))
+    expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['GET', 'PUT', 'GET', 'PUT'])
+    expect(attempts.map(({ sha }) => sha)).toEqual(['first', 'second'])
+    expect(attempts.map(({ content }) => JSON.parse(decodeBase64(content)))).toEqual([
+      addLucja(original), addLucja(remote),
+    ])
+  })
+
+  it('kończy po trzech konfliktach', async () => {
+    const fetch = vi.fn().mockImplementation(async (_url, init) => init.method === 'PUT'
+      ? response({}, 409) : profilesResponse(original, 'latest'))
+    vi.stubGlobal('fetch', fetch)
+    await expect(source.updateProfiles(addLucja)).rejects.toHaveProperty('status', 409)
+    expect(fetch.mock.calls.map(([, init]) => init.method ?? 'GET')).toEqual(['GET', 'PUT', 'GET', 'PUT', 'GET', 'PUT'])
+  })
+
+  it.each([404, 200])('nie zapisuje, gdy odczyt zwraca %i bez prawidłowego pliku', async (status) => {
+    const fetch = vi.fn().mockResolvedValueOnce(response({ sha: 'latest', content: 'e30=' }, status))
+    vi.stubGlobal('fetch', fetch)
+    await expect(source.updateProfiles(addLucja)).rejects.toThrow('Plik profiles.json jest nieprawidłowy. Nic nie zapisano.')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('nie zapisuje zmiany, która usuwa osobę z odczytanego pliku', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(profilesResponse(original, 'latest'))
+    vi.stubGlobal('fetch', fetch)
+    await expect(source.updateProfiles((file) => {
+      file.profiles.pop()
+      return file
+    })).rejects.toThrow('Nic nie zapisano.')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
 

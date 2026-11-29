@@ -1,10 +1,12 @@
-import type { RecipeList, UserData } from '../../shared/recipe'
+import type { ProfileChange, ProfilesFile, RecipeList, UserData } from '../../shared/recipe'
 import { categoriesFile } from './categories'
 import { mapLimited } from './map-limited'
+import { assertRetains, invalidProfiles, profileFile, record, requireProfiles } from './profiles'
 
 export type Snapshot = Record<string, string>
 export type TreeSnapshot = { files: Snapshot; etag?: string }
-export type Write = { kind: 'user'; data: UserData } | { kind: 'list'; data: RecipeList } | { kind: 'delete' }
+export type Write = { kind: 'user'; data: UserData } | { kind: 'list'; data: RecipeList } | { kind: 'delete' } |
+  { kind: 'profiles'; changes: ProfileChange[] }
 
 export interface LibrarySource {
   snapshot(previous?: TreeSnapshot): Promise<TreeSnapshot>
@@ -12,6 +14,7 @@ export interface LibrarySource {
   readTexts(shas: string[]): Promise<Map<string, string>>
   readBlob(sha: string): Promise<Uint8Array<ArrayBuffer>>
   write(path: string, data: UserData | RecipeList, prevSha?: string): Promise<string>
+  updateProfiles(apply: (current: ProfilesFile) => ProfilesFile): Promise<{ sha: string; file: ProfilesFile }>
   delete(path: string, prevSha?: string): Promise<void>
 }
 
@@ -51,6 +54,11 @@ export class HttpError extends Error {
 
 export function isAuthError(error: unknown) {
   return error instanceof HttpError && [401, 403, 404].includes(error.status)
+}
+
+function base64Json(data: UserData | RecipeList | ProfilesFile) {
+  const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + '\n')
+  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
 }
 
 export class GitHubSource implements LibrarySource {
@@ -110,7 +118,7 @@ export class GitHubSource implements LibrarySource {
       await response.json()
     if (result.truncated) throw new Error('Lista plików z GitHuba jest niepełna.')
     const files = Object.fromEntries(result.tree.filter(
-      ({ type, path }) => type === 'blob' && (/^(recipes|images|profiles)\//.test(path) || path === 'profiles.json' || path === categoriesFile),
+      ({ type, path }) => type === 'blob' && (/^(recipes|images|profiles)\//.test(path) || path === profileFile || path === categoriesFile),
     ).map(({ path, sha }) => [path, sha]))
     return { files, etag: response.headers.get('etag') ?? undefined }
   }
@@ -177,22 +185,55 @@ export class GitHubSource implements LibrarySource {
     }
   }
 
+  private async putContent(url: string, message: string, content: string, sha?: string) {
+    const result: { content: { sha: string } } = await (await this.rest(url, {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message, content, sha }),
+    })).json()
+    return result.content.sha
+  }
+
   async write(path: string, data: UserData | RecipeList, prevSha?: string) {
     const url = '/contents/' + path
-    const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + '\n')
-    const content = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
-    const save = async (sha?: string) => {
-      const result: { content: { sha: string } } = await (await this.rest(url, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: 'Zapisz ' + path, content, sha }),
-      })).json()
-      return result.content.sha
-    }
+    const content = base64Json(data)
+    const save = (sha?: string) => this.putContent(url, 'Zapisz ' + path, content, sha)
     try {
       return await save(prevSha)
     } catch (error) {
       if (!(error instanceof HttpError) || ![409, 422].includes(error.status)) throw error
       return save(await this.currentSha(url))
+    }
+  }
+
+  private async readProfiles(url: string) {
+    const response = await this.rest(url).catch((error: unknown) => {
+      if (error instanceof HttpError && error.status === 404) throw new Error(invalidProfiles)
+      throw error
+    })
+    const body = await response.text()
+    try {
+      const result: unknown = JSON.parse(body)
+      if (!record(result) || typeof result.sha !== 'string' || !result.sha || typeof result.content !== 'string') {
+        throw new Error(invalidProfiles)
+      }
+      const bytes = Uint8Array.from(atob(result.content.replace(/\s/g, '')), (character) => character.charCodeAt(0))
+      return { sha: result.sha, file: requireProfiles(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+    } catch {
+      throw new Error(invalidProfiles)
+    }
+  }
+
+  async updateProfiles(apply: (current: ProfilesFile) => ProfilesFile) {
+    const url = '/contents/' + profileFile
+    for (let attempt = 1; ; attempt++) {
+      const { sha, file: current } = await this.readProfiles(url)
+      const file = apply(structuredClone(current))
+      assertRetains(current, file)
+      try {
+        return { sha: await this.putContent(url, 'Zaktualizuj profile', base64Json(file), sha), file }
+      } catch (error) {
+        if (attempt === 3 || !(error instanceof HttpError) || ![409, 422].includes(error.status)) throw error
+      }
     }
   }
 
