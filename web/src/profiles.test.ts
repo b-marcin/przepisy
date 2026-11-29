@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest'
-import { isListId, listTitle, parseProfiles } from './profiles'
+import type { ProfileChange } from '../../shared/recipe'
+import { activeProfiles, applyProfileChanges, assertRetains, isListId, listTitle, newProfileId, parseProfiles,
+  profileName, requireProfiles } from './profiles'
+
+const file = requireProfiles('{"schema":1,"profiles":[{"id":"ala","name":"Ala","role":"admin"},{"id":"olek","name":"Olek","role":"member"}]}')
+const [admin, member] = file.profiles
+const ewa = newProfileId('Ewa', new Set())
 
 it('przycina nazwę listy i sprawdza limit 1–40 znaków', () => {
   expect(listTitle('  Letnie ciasta  ', [])).toEqual({ title: 'Letnie ciasta' })
@@ -22,4 +28,72 @@ it('odrzuca powtórzone identyfikatory, błędne role i identyfikatory zawieraj�
   for (const profiles of [[], [member, member], [{ ...member, role: 'owner' }], [{ ...member, id: '../olek' }]]) {
     expect(parseProfiles({ schema: 1, profiles })).toBeNull()
   }
+})
+
+it('zachowuje tylko dosłowne archived: true i pomija nieznane pola', () => {
+  for (const archived of [false, 'true', 1, null, undefined]) {
+    expect(parseProfiles({ schema: 1, profiles: [{ ...member, archived, extra: true }] })?.profiles).toEqual([member])
+  }
+  const hidden = { ...member, archived: true }
+  const parsed = parseProfiles({ schema: 1, profiles: [admin, { ...hidden, extra: true }] })
+  expect(parsed?.profiles).toEqual([admin, hidden])
+  expect(activeProfiles(parsed?.profiles ?? [])).toEqual([admin])
+})
+
+it('powtarza zmiany bez duplikatów po dodaniu, zmianie imienia i ukryciu', () => {
+  const changes: ProfileChange[] = [
+    { kind: 'add', id: ewa, name: 'Ewa' },
+    { kind: 'rename', id: ewa, name: 'Ewelina' },
+    { kind: 'archive', id: ewa, archived: true },
+    { kind: 'archive', id: admin.id, archived: true },
+  ]
+  const result = applyProfileChanges(file, changes)
+  expect(result.profiles).toEqual([admin, member, { id: ewa, name: 'Ewelina', role: 'member', archived: true }])
+  expect(applyProfileChanges(result, changes)).toEqual(result)
+  expect(applyProfileChanges(result, [{ kind: 'archive', id: ewa, archived: false }]).profiles[2]).not.toHaveProperty('archived')
+  expect(file.profiles).toEqual([admin, member])
+})
+
+it('pomija powtórzony identyfikator i zajęte imię, również ukrytej osoby', () => {
+  const hiddenFile = applyProfileChanges(file, [{ kind: 'archive', id: member.id, archived: true }])
+  expect(applyProfileChanges(hiddenFile, [
+    { kind: 'add', id: member.id, name: 'Ewa' },
+    { kind: 'add', id: ewa, name: 'oLEK' },
+    { kind: 'rename', id: ewa, name: 'Ewelina' },
+    { kind: 'archive', id: ewa, archived: true },
+  ])).toEqual(hiddenFile)
+})
+
+it('stabilizuje dodawanie, gdy późniejsza zmiana imienia zwalnia nazwę', () => {
+  const changes: ProfileChange[] = [
+    { kind: 'add', id: ewa, name: 'Olek' },
+    { kind: 'rename', id: member.id, name: 'Damian' },
+  ]
+  const result = applyProfileChanges(file, changes)
+  expect(result.profiles).toHaveLength(3)
+  expect(applyProfileChanges(result, changes)).toEqual(result)
+})
+
+it('odrzuca utratę osoby, zmianę roli, zmianę zestawu administratorów i ukrycie jedynego administratora', () => {
+  for (const profiles of [[admin], [admin, { ...member, role: 'admin' as const }],
+    [admin, member, { ...admin, id: ewa }], [member, { ...admin, id: ewa }],
+    [{ ...admin, archived: true as const }, member], [admin, member, member]]) {
+    expect(() => assertRetains(file, { schema: 1, profiles })).toThrow('Nic nie zapisano.')
+  }
+  expect(() => assertRetains(file, applyProfileChanges(file, [{ kind: 'archive', id: member.id, archived: true }]))).not.toThrow()
+})
+
+it('tworzy identyfikatory ASCII i omija identyfikatory zajęte przez drzewo', () => {
+  expect(newProfileId('Łucja', new Set())).toBe('lucja')
+  expect(newProfileId('Zoë Ann', new Set())).toBe('zoe-ann')
+  expect(newProfileId('🫐', new Set())).toBe('osoba')
+  expect(newProfileId('Łucja', new Set(['lucja']))).toBe('lucja-2')
+})
+
+it('sprawdza imię względem wszystkich osób i pozwala zmienić własną pisownię', () => {
+  const profiles = applyProfileChanges(file, [{ kind: 'archive', id: member.id, archived: true }]).profiles
+  expect(profileName('   ', profiles)).toEqual({ error: 'Wpisz imię.' })
+  expect(profileName('ż'.repeat(41), profiles)).toEqual({ error: 'Imię może mieć najwyżej 40 znaków.' })
+  expect(profileName(' oLEK ', profiles)).toEqual({ error: 'Taka osoba już istnieje.' })
+  expect(profileName(' oLEK ', profiles, member.id)).toEqual({ name: 'oLEK' })
 })

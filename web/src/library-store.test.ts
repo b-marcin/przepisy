@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
 import { expect, it, vi } from 'vitest'
-import type { RecipeId } from '../../shared/recipe'
-import { LibraryStore, listsFor, userFor, visibleProfiles, viewingProfile } from './library-store'
-import { isListId, isProfileId, listPath, userPath } from './profiles'
+import type { ProfilesFile, RecipeId } from '../../shared/recipe'
+import { deviceProfile, LibraryStore, listsFor, profilesFor, userFor, visibleProfiles, viewingProfile } from './library-store'
+import { applyProfileChanges, assertRetains, isListId, isProfileId, listPath, profileFile, userPath } from './profiles'
 import { GitHubSource, type LibrarySource } from './source'
 
 const id = 'r1' as RecipeId
@@ -20,14 +20,16 @@ const olek = profileId('olek')
 const ownList = listId('aaaaaaaaaa')
 const otherList = listId('bbbbbbbbbb')
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
-const config = { schema: 1, profiles: [{ id: ala, name: 'Ala', role: 'admin' }, { id: olek, name: 'Olek', role: 'member' }] }
+const config: ProfilesFile = { schema: 1, profiles: [{ id: ala, name: 'Ala', role: 'admin' }, { id: olek, name: 'Olek', role: 'member' }] }
 const profileSnapshot = { 'profiles.json': 'test-config' }
 
-type FixtureSource = Omit<LibrarySource, 'readTexts'>
+type FixtureSource = Omit<LibrarySource, 'readTexts' | 'updateProfiles'>
+const unexpectedProfileWrite = async () => { throw new Error('Unexpected profiles write') }
 
 function scopedSource(source: FixtureSource): LibrarySource {
   return {
     ...source,
+    updateProfiles: unexpectedProfileWrite,
     snapshot: async () => {
       const tree = await source.snapshot()
       return { ...tree, files: { ...tree.files, ...profileSnapshot } }
@@ -188,6 +190,7 @@ it('throttles successful tree polls and retries a failed poll immediately', asyn
     readBlob: vi.fn<LibrarySource['readBlob']>(),
     write: vi.fn<LibrarySource['write']>(),
     delete: vi.fn<LibrarySource['delete']>(),
+    updateProfiles: unexpectedProfileWrite,
   } satisfies LibrarySource
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(0)
@@ -226,6 +229,7 @@ it('loads requested photos only, deduplicates SHA, cancels queued work and publi
     }),
     write: async () => 'unused',
     delete: async () => {},
+    updateProfiles: unexpectedProfileWrite,
   } satisfies LibrarySource
   const open = () => new LibraryStore(Promise.resolve(source), 'photo-pool-v2', () => true)
   const store = open()
@@ -475,6 +479,190 @@ function profileSource(prefix = 'sha:') {
     delete: vi.fn<LibrarySource['delete']>().mockImplementation(async (path) => { delete snapshot[path] }),
   } satisfies FixtureSource
 }
+
+function profileRepository(namespace: string) {
+  let remote = structuredClone(config)
+  let revision = 0
+  const path = userPath(olek, id)
+  const memberList = listPath(olek, otherList)
+  const orphanPath = 'profiles/ewa/lists/leftover.json'
+  const sha = () => namespace + ':' + revision
+  const replaceProfiles = (file: ProfilesFile) => { remote = file; revision++ }
+  const source = {
+    snapshot: async () => ({ files: {
+      [profileFile]: sha(), [path]: namespace + ':user', [memberList]: namespace + ':list', [orphanPath]: namespace + ':orphan',
+    } }),
+    readTexts: async (shas: string[]) => {
+      const blobs = new Map<string, unknown>([
+        [sha(), remote], [namespace + ':user', { id, note: 'Dane użytkownika' }],
+        [namespace + ':list', list(otherList, 'Lista użytkownika')],
+      ])
+      return new Map(shas.map((key) => [key, JSON.stringify(blobs.get(key) ?? null)]))
+    },
+    readBlob: async () => new Uint8Array(),
+    write: vi.fn<LibrarySource['write']>().mockResolvedValue(namespace + ':edited'),
+    delete: vi.fn<LibrarySource['delete']>(),
+    updateProfiles: vi.fn<LibrarySource['updateProfiles']>().mockImplementation(async (apply) => {
+      const next = apply(remote)
+      assertRetains(remote, next)
+      replaceProfiles(next)
+      return { sha: sha(), file: next }
+    }),
+  } satisfies LibrarySource
+  return { source, replaceProfiles, get remote() { return remote } }
+}
+
+it('dodaje osobę bez dziedziczenia plików, zmienia imię, ukrywa i przywraca', async () => {
+  const repo = profileRepository('manage-flow')
+  const { source } = repo
+  const store = new LibraryStore(Promise.resolve(source), 'manage-flow', () => true, ala)
+  expect(await store.sync()).toBe(true)
+  expect(store.setProfileArchived(ala, true)).toHaveProperty('error')
+  expect(store.addProfile('  Ewa  ')).toEqual({})
+  expect(await store.sync()).toBe(true)
+  const ewa = profileId('ewa-2')
+  const added = { id: ewa, name: 'Ewa', role: 'member' }
+  expect(repo.remote.profiles).toEqual([...config.profiles, added])
+  expect(store.renameProfile(ewa, 'Elżbieta')).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(store.setProfileArchived(ewa, true)).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(visibleProfiles(store.getState()).map(({ id }) => id)).toEqual([ala, olek])
+  expect(store.addProfile('ELŻBIETA')).toEqual({ error: 'Taka osoba już istnieje.' })
+  expect(store.setProfileArchived(ewa, false)).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().catalogue?.profiles).toEqual([...config.profiles, { ...added, name: 'Elżbieta' }])
+  expect(repo.remote.profiles).toEqual(store.getState().catalogue?.profiles)
+  expect(source.updateProfiles).toHaveBeenCalledTimes(4)
+  expect(source.write).not.toHaveBeenCalled()
+  expect(source.delete).not.toHaveBeenCalled()
+})
+
+it('odmawia zmian członkowi i administratorowi w podglądzie', async () => {
+  const { source } = profileRepository('manage-denied')
+  const member = new LibraryStore(Promise.resolve(source), 'manage-denied-member', () => true, olek)
+  const admin = new LibraryStore(Promise.resolve(source), 'manage-denied-admin', () => true, ala)
+  await member.sync()
+  await admin.sync()
+  admin.view(olek)
+  for (const store of [member, admin]) {
+    const denied = { error: 'Tylko administrator może zarządzać osobami.' }
+    expect(store.addProfile('Ewa')).toEqual(denied)
+    expect(store.renameProfile(olek, 'Oliwier')).toEqual(denied)
+    expect(store.setProfileArchived(olek, true)).toEqual(denied)
+    expect(store.getState().outbox.size).toBe(0)
+  }
+  expect(source.updateProfiles).not.toHaveBeenCalled()
+})
+
+it('widzi dane przywróconej osoby także po ponownym uruchomieniu offline', async () => {
+  const { source } = profileRepository('manage-restored-cache')
+  let online = true
+  const open = () => new LibraryStore(Promise.resolve(source), 'manage-restored-cache', () => online, ala)
+  const store = open()
+  expect(await store.sync()).toBe(true)
+  expect(store.setProfileArchived(olek, true)).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(listsFor(store.getState(), olek)).toEqual([])
+  expect(store.setProfileArchived(olek, false)).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(listsFor(store.getState(), olek).map(({ id }) => id)).toEqual([otherList])
+
+  online = false
+  const reopened = open()
+  expect(await reopened.sync()).toBe(false)
+  expect(listsFor(reopened.getState(), olek).map(({ id }) => id)).toEqual([otherList])
+  expect(userFor(reopened.getState(), id, olek).note).toBe('Dane użytkownika')
+})
+
+it('wznawia zmiany administratora z outboxa offline i zachowuje niewidzianą osobę ze zdalnego pliku', async () => {
+  const repo = profileRepository('manage-offline')
+  let online = true
+  const open = () => new LibraryStore(Promise.resolve(repo.source), 'manage-offline', () => online, ala)
+  const store = open()
+  expect(await store.sync()).toBe(true)
+  online = false
+  const jan = profileId('jan')
+  expect(store.addProfile('Jan')).toEqual({})
+  expect(store.renameProfile(jan, 'Janek')).toEqual({})
+  const added = { id: jan, name: 'Janek', role: 'member' }
+  await vi.waitFor(async () => {
+    const reopened = open()
+    expect(await reopened.sync()).toBe(false)
+    expect(profilesFor(reopened.getState())).toEqual([...config.profiles, added])
+    expect(reopened.getState().outbox.size).toBe(1)
+  })
+  expect(repo.source.updateProfiles).not.toHaveBeenCalled()
+  const unseen = { id: profileId('iga'), name: 'Iga', role: 'member' } satisfies ProfilesFile['profiles'][number]
+  repo.replaceProfiles({ schema: 1, profiles: [...config.profiles, unseen] })
+  store.view(olek)
+  online = true
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().outbox.size).toBe(1)
+  expect(repo.source.updateProfiles).not.toHaveBeenCalled()
+  store.view(null)
+  expect(await store.sync()).toBe(true)
+  expect(repo.remote.profiles).toEqual([...config.profiles, unseen, added])
+  expect(store.getState().outbox.size).toBe(0)
+  online = false
+  const cached = open()
+  expect(await cached.sync()).toBe(false)
+  expect(cached.getState().catalogue?.profiles).toEqual(repo.remote.profiles)
+})
+
+it('zachowuje zmiany dopisane podczas zapisu profili i wysyła je dalej', async () => {
+  const repo = profileRepository('manage-in-flight')
+  const store = new LibraryStore(Promise.resolve(repo.source), 'manage-in-flight', () => true, ala)
+  expect(await store.sync()).toBe(true)
+  const send = repo.source.updateProfiles.getMockImplementation()
+  if (!send) throw new Error('Missing fixture implementation')
+  let release = () => {}
+  const pending = new Promise<void>((resolve) => { release = resolve })
+  repo.source.updateProfiles.mockImplementationOnce(async (apply) => {
+    await pending
+    return send(apply)
+  })
+  expect(store.addProfile('Jan')).toEqual({})
+  await vi.waitFor(() => expect(repo.source.updateProfiles).toHaveBeenCalledTimes(1))
+  const jan = profileId('jan')
+  expect(store.renameProfile(jan, 'Janek')).toEqual({})
+  release()
+  expect(await store.sync()).toBe(true)
+  expect(repo.source.updateProfiles).toHaveBeenCalledTimes(2)
+  expect(repo.remote.profiles).toEqual([...config.profiles, { id: jan, name: 'Janek', role: 'member' }])
+  expect(store.getState().outbox.size).toBe(0)
+})
+
+it('wstrzymuje dane ukrytego profilu i wysyła oczekujące zmiany po przywróceniu', async () => {
+  const repo = profileRepository('manage-archived')
+  let online = true
+  const open = () => new LibraryStore(Promise.resolve(repo.source), 'manage-archived', () => online, olek)
+  const store = open()
+  expect(await store.sync()).toBe(true)
+  online = false
+  await store.edit(id, { note: 'Edycja offline' })
+  const queued = [...store.getState().outbox]
+  expect(queued).toHaveLength(1)
+  repo.replaceProfiles(applyProfileChanges(config, [{ kind: 'archive', id: olek, archived: true }]))
+  online = true
+  const archived = open()
+  expect(await archived.sync()).toBe(true)
+  expect(archived.getState().deviceId).toBe(olek)
+  expect(deviceProfile(archived.getState())).toBeUndefined()
+  expect(archived.getState().catalogue?.snapshot[userPath(olek, id)]).toBeUndefined()
+  expect([...archived.getState().outbox]).toEqual(queued)
+  expect(repo.source.write).not.toHaveBeenCalled()
+  repo.replaceProfiles(config)
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 30_000)
+  try {
+    expect(await archived.sync()).toBe(true)
+  } finally {
+    clock.mockRestore()
+  }
+  expect(deviceProfile(archived.getState())?.id).toBe(olek)
+  expect(archived.getState().outbox.size).toBe(0)
+  expect(repo.source.write).toHaveBeenCalledExactlyOnceWith(userPath(olek, id), expect.objectContaining({ note: 'Edycja offline' }), 'manage-archived:user')
+})
 
 it('trwale kolejkuje usunięcie listy offline i przekazuje aktualny SHA przy synchronizacji', async () => {
   const source = profileSource()

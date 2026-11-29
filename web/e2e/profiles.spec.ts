@@ -43,6 +43,7 @@ test('wybór profilu i prywatne listy użytkownika', async ({ page }, info) => {
   await expect(page.getByRole('heading', { name: 'Lista jest niedostępna' })).toBeVisible()
   await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
   await expect(page.locator('.device-profile-row')).toContainText('Olek')
+  await expect(page.getByRole('region', { name: 'Osoby', exact: true })).toHaveCount(0)
   await expect(member).toHaveCount(0)
 })
 
@@ -56,6 +57,78 @@ async function expectTokenAbsent(page: Page, token: string) {
     Array.from(document.querySelectorAll('input')).some((input) => input.value.includes(value)), token)
   expect(exposed).toBe(false)
 }
+
+test('administrator dodaje, zmienia imię, ukrywa i przywraca osobę', async ({ page }, info) => {
+  if (info.project.name.startsWith('phone')) await page.setViewportSize({ width: 375, height: 844 })
+  const { original, profileWrites } = await mockGitHubProfiles(page)
+  await page.goto('./#/ustawienia')
+  await connect(page, accessToken)
+  await page.getByRole('button', { name: 'Ala Administrator' }).click()
+  await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
+  const people = page.getByRole('region', { name: 'Osoby', exact: true })
+  const add = people.getByRole('form', { name: 'Dodaj osobę' })
+  const name = add.getByRole('textbox', { name: 'Imię' })
+  const addButton = add.getByRole('button', { name: 'Dodaj', exact: true })
+  await addButton.click()
+  await expect(add.getByRole('alert')).toHaveText('Wpisz imię.')
+  await name.fill('Łucja')
+  await addButton.click()
+  await expect(name).toHaveValue('')
+  const lucja = people.getByRole('listitem').filter({ hasText: 'Łucja' })
+  await expect(lucja).toContainText('Użytkownik')
+  await expect.poll(() => profileWrites.length).toBe(1)
+
+  const renameButton = lucja.getByRole('button', { name: 'Zmień imię' })
+  await renameButton.click()
+  const rename = page.getByRole('dialog', { name: 'Zmień imię' })
+  const renameName = rename.getByRole('textbox', { name: 'Imię' })
+  await expect(renameName).toBeFocused()
+  await expect(renameName).toHaveValue('Łucja')
+  await renameName.fill('oLEK')
+  await rename.getByRole('button', { name: 'Zapisz' }).click()
+  await expect(rename.getByRole('alert')).toHaveText('Taka osoba już istnieje.')
+  await renameName.fill('Łucja Anna')
+  await rename.getByRole('button', { name: 'Zapisz' }).click()
+  await expect(rename).toHaveCount(0)
+  await expect(lucja).toContainText('Łucja Anna')
+  await expect.poll(() => profileWrites.length).toBe(2)
+
+  await lucja.getByRole('button', { name: 'Ukryj' }).click()
+  const hide = page.getByRole('alertdialog', { name: 'Ukryć Łucja Anna?' })
+  await expect(hide).toContainText('Ulubione, oceny i listy zostają zapisane i wrócą po przywróceniu.')
+  await hide.getByRole('button', { name: 'Ukryj' }).click()
+  const hidden = people.getByRole('list', { name: 'Ukryte osoby' })
+  await expect(hidden).toContainText('Łucja Anna')
+  await expect.poll(() => profileWrites.length).toBe(3)
+  await expect(people.getByRole('status')).toBeEmpty()
+  await page.mouse.move(0, 0)
+  await page.evaluate(() => document.fonts.ready.then(() => undefined))
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(page.viewportSize()?.width)
+  await page.screenshot({ path: resolve('../out/screens', info.project.name, 'people-settings.png'),
+    animations: 'disabled', fullPage: true, scale: 'css' })
+
+  await page.getByRole('button', { name: 'Zmień profil' }).click()
+  const unlock = page.getByRole('dialog', { name: 'Zmień profil' })
+  await unlock.getByLabel('Token dostępu').fill(accessToken)
+  await unlock.getByRole('button', { name: 'Dalej' }).click()
+  await expect(page.getByRole('heading', { name: 'Kto używa tego urządzenia?' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Łucja Anna Użytkownik' })).toHaveCount(0)
+  await hidden.getByRole('button', { name: 'Przywróć' }).click()
+  await expect(hidden).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Łucja Anna Użytkownik' })).toBeVisible()
+  await expect.poll(() => profileWrites.length).toBe(4)
+  for (const write of profileWrites) {
+    expect(write.schema).toBe(1)
+    expect(write.profiles.slice(0, original.profiles.length)).toEqual(original.profiles)
+    expect(write.profiles).toHaveLength(original.profiles.length + 1)
+  }
+  expect(profileWrites.map((write) => write.profiles.at(-1))).toEqual([
+    { id: 'lucja', name: 'Łucja', role: 'member' },
+    { id: 'lucja', name: 'Łucja Anna', role: 'member' },
+    { id: 'lucja', name: 'Łucja Anna', role: 'member', archived: true },
+    { id: 'lucja', name: 'Łucja Anna', role: 'member' },
+  ])
+})
 
 test('zmiana profilu wymaga tokenu, a odłączenie przywraca wybór profilu', async ({ page }, info) => {
   await mockGitHubProfiles(page)

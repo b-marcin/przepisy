@@ -1,11 +1,12 @@
 import { clear, delMany, get, getMany, keys, set, setMany } from 'idb-keyval'
-import type { ListId, Profile, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
+import type { ListId, Profile, ProfileChange, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
 import { categoriesFile, parseCategories } from './categories'
 import { blobKey, database } from './library-cache'
 import { PhotoLoader } from './photo-loader'
 import { isAuthError, RateLimitError, type LibrarySource, type Snapshot, type TreeSnapshot, type Write } from './source'
 
-import { isListId, isRecipeId, listPath, listTitle, newListId, parseList, parseProfiles, profileFile, userPath } from './profiles'
+import { activeProfiles, applyProfileChanges, isListId, isRecipeId, listPath, listTitle, newListId, newProfileId,
+  parseList, parseProfiles, profileFile, profileName, userPath } from './profiles'
 
 export type SyncStatus =
   | { kind: 'idle' }
@@ -43,6 +44,7 @@ interface StoredLibrary {
 const treePollIntervalMs = 30_000
 const retryDelayMs = 3_000
 const recipeFile = /^recipes\/[^/]+\.json$/
+const manageProfilesError = 'Tylko administrator może zarządzać osobami.'
 
 type JsonFile = { sha: string; parse: (text: string) => unknown }
 const parsedOrNull = <T,>(parse: (input: unknown) => T) => (text: string) => {
@@ -50,12 +52,12 @@ const parsedOrNull = <T,>(parse: (input: unknown) => T) => (text: string) => {
 }
 
 export function deviceProfile(state: LibraryState) {
-  return state.catalogue?.profiles?.find(({ id }) => id === state.deviceId)
+  return state.catalogue?.profiles?.find(({ id, archived }) => id === state.deviceId && !archived)
 }
 
 export function visibleProfiles(state: LibraryState) {
   const own = deviceProfile(state)
-  return own?.role === 'admin' ? state.catalogue?.profiles ?? [] : own ? [own] : []
+  return own?.role === 'admin' ? activeProfiles(state.catalogue?.profiles ?? []) : own ? [own] : []
 }
 
 export function viewingProfile(state: LibraryState) {
@@ -65,6 +67,17 @@ export function viewingProfile(state: LibraryState) {
 export function canEdit(state: LibraryState, profile = viewingProfile(state)?.id) {
   const own = deviceProfile(state)
   return !!own && own.id === profile && viewingProfile(state)?.id === own.id
+}
+
+export function canManageProfiles(state: LibraryState) {
+  return deviceProfile(state)?.role === 'admin' && canEdit(state)
+}
+
+export function profilesFor(state: LibraryState) {
+  const profiles = state.catalogue?.profiles
+  const pending = state.outbox.get(profileFile)
+  return profiles && pending?.kind === 'profiles'
+    ? applyProfileChanges({ schema: 1, profiles }, pending.changes).profiles : profiles
 }
 
 export function pendingUser(state: LibraryState, id: RecipeId) {
@@ -178,8 +191,9 @@ export class LibraryStore {
     const categories = parseCategories(core.get(categorySha))
     const recipes = recipeFiles.map(([, sha]) => core.get(sha) as Recipe)
     const profiles = configuration?.profiles ?? null
-    const own = profiles?.find(({ id }) => id === this.state.deviceId)
-    const allowed = new Map((own?.role === 'admin' ? profiles ?? [] : own ? [own] : []).map(({ id }) => [
+    const active = activeProfiles(profiles ?? [])
+    const own = active.find(({ id }) => id === this.state.deviceId)
+    const allowed = new Map((own?.role === 'admin' ? active : own ? [own] : []).map(({ id }) => [
       'profiles/' + id + '/', id,
     ]))
     const scoped: Snapshot = {}
@@ -255,6 +269,10 @@ export class LibraryStore {
 
   private async queue(path: string, write: Write) {
     const outbox = new Map(this.state.outbox)
+    const pending = outbox.get(path)
+    if (write.kind === 'profiles' && pending?.kind === 'profiles') {
+      write = { kind: 'profiles', changes: [...pending.changes, ...write.changes] }
+    }
     outbox.set(path, write)
     this.publish({ outbox })
     try {
@@ -263,6 +281,39 @@ export class LibraryStore {
     } catch (error) {
       this.failed(error)
     }
+  }
+
+  private queueProfileChange(change: ProfileChange) {
+    void this.queue(profileFile, { kind: 'profiles', changes: [change] })
+    return {}
+  }
+
+  addProfile(name: string): { error?: string } {
+    if (this.paused || !canManageProfiles(this.state)) return { error: manageProfilesError }
+    const profiles = profilesFor(this.state) ?? []
+    const checked = profileName(name, profiles)
+    if (checked.error !== undefined) return { error: checked.error }
+    const taken = new Set<string>(profiles.map(({ id }) => id))
+    for (const path of Object.keys(this.tree?.files ?? {})) {
+      const match = /^profiles\/([^/]+)\//.exec(path)
+      if (match) taken.add(match[1])
+    }
+    return this.queueProfileChange({ kind: 'add', id: newProfileId(checked.name, taken), name: checked.name })
+  }
+
+  renameProfile(id: ProfileId, name: string): { error?: string } {
+    if (this.paused || !canManageProfiles(this.state)) return { error: manageProfilesError }
+    const checked = profileName(name, profilesFor(this.state) ?? [], id)
+    if (checked.error !== undefined) return { error: checked.error }
+    return this.queueProfileChange({ kind: 'rename', id, name: checked.name })
+  }
+
+  setProfileArchived(id: ProfileId, archived: boolean): { error?: string } {
+    if (this.paused || !canManageProfiles(this.state)) return { error: manageProfilesError }
+    if (profilesFor(this.state)?.some((profile) => profile.id === id && profile.role === 'admin')) {
+      return { error: 'Nie można ukryć administratora.' }
+    }
+    return this.queueProfileChange({ kind: 'archive', id, archived })
   }
 
   async edit(id: RecipeId, change: Partial<Pick<UserData, 'favorite' | 'rating' | 'note' | 'cookedOn'>>) {
@@ -342,12 +393,19 @@ export class LibraryStore {
     return this.active ??= this.refreshPending()
   }
 
+  private nextWrite(profile = this.state.deviceId) {
+    if (this.paused || !profile || !canEdit(this.state, profile)) return undefined
+    for (const entry of this.state.outbox) {
+      if (entry[1].kind !== 'profiles' || canManageProfiles(this.state)) return entry
+    }
+  }
+
   private async refreshPending() {
     try {
       let synced: boolean
       do {
         synced = await this.refresh()
-      } while (synced && !this.paused && canEdit(this.state) && this.state.outbox.size)
+      } while (synced && this.nextWrite())
       return synced
     } finally {
       this.active = undefined
@@ -371,14 +429,19 @@ export class LibraryStore {
       this.publish({ catalogue })
       await this.persist()
       const profile = this.state.deviceId
-      while (!this.paused && profile && canEdit(this.state, profile) && this.state.outbox.size) {
-        const first = this.state.outbox.entries().next()
-        if (first.done) break
-        const [path, write] = first.value
+      while (profile) {
+        const pending = this.nextWrite(profile)
+        if (!pending) break
+        const [path, write] = pending
         const current = this.state.catalogue ?? catalogue
         const updated: Catalogue = { ...current, snapshot: { ...current.snapshot } }
         const files: Snapshot = { ...this.tree.files }
-        if (write.kind === 'delete') {
+        if (write.kind === 'profiles') {
+          const { sha, file } = await source.updateProfiles((current) => applyProfileChanges(current, write.changes))
+          files[profileFile] = updated.snapshot[profileFile] = sha
+          updated.profiles = file.profiles
+          await set(blobKey(sha), file, database)
+        } else if (write.kind === 'delete') {
           await source.delete(path, current.snapshot[path])
           delete updated.snapshot[path]
           delete files[path]
@@ -394,13 +457,19 @@ export class LibraryStore {
             updated.lists = new Map(current.lists).set(profile,
               [...(current.lists.get(profile) ?? []).filter(({ id }) => id !== data.id), data])
           }
+          await set(blobKey(sha), write.data, database)
         }
         this.tree = { ...this.tree, files }
-        if (write.kind !== 'delete') await set(blobKey(files[path]), write.data, database)
         const outbox = new Map(this.state.outbox)
         if (outbox.get(path) === write) outbox.delete(path)
         this.publish({ catalogue: updated, outbox })
         await this.persist()
+        if (write.kind === 'profiles') {
+          const scoped = await this.readCatalogue(files, true)
+          await this.photos.readCachedImages(scoped)
+          this.publish({ catalogue: scoped })
+          await this.persist()
+        }
       }
       if (this.limitedUntil !== undefined) return false
       this.photos.retryFailed()

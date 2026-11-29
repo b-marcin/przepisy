@@ -105,7 +105,7 @@ export interface CategoriesFile {
 export type ProfileId = string & { readonly __brand: "ProfileId" };
 export type ListId = string & { readonly __brand: "ListId" };
 
-/** profiles.json at the data repo root. Managed by the admin outside the app. */
+/** profiles.json at the data repo root. Written only by the admin's device through ProfileChanges. */
 export interface ProfilesFile {
   schema: 1;
   profiles: Profile[];
@@ -115,7 +115,14 @@ export interface Profile {
   id: ProfileId;
   name: string;
   role: "admin" | "member";
+  archived?: true; // hidden from the picker, previews and lists; data files stay untouched
 }
+
+/** One admin edit, replayed onto the freshest remote profiles.json at send time. */
+export type ProfileChange =
+  | { kind: "add"; id: ProfileId; name: string }
+  | { kind: "rename"; id: ProfileId; name: string }
+  | { kind: "archive"; id: ProfileId; archived: boolean };
 
 /** profiles/<profileId>/lists/<listId>.json */
 export interface RecipeList {
