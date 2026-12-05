@@ -205,28 +205,41 @@ export class GitHubSource implements LibrarySource {
     }
   }
 
-  private async readProfiles(url: string) {
-    const response = await this.rest(url).catch((error: unknown) => {
-      if (error instanceof HttpError && error.status === 404) throw new Error(invalidProfiles)
-      throw error
-    })
+  private async readProfiles() {
+    const response = await this.rest('/contents/' + profileFile)
     const body = await response.text()
     try {
       const result: unknown = JSON.parse(body)
       if (!record(result) || typeof result.sha !== 'string' || !result.sha || typeof result.content !== 'string') {
-        throw new Error(invalidProfiles)
+        return null
       }
       const bytes = Uint8Array.from(atob(result.content.replace(/\s/g, '')), (character) => character.charCodeAt(0))
       return { sha: result.sha, file: requireProfiles(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
     } catch {
-      throw new Error(invalidProfiles)
+      return null
+    }
+  }
+
+  async inviteProfiles(): Promise<ProfilesFile | null> {
+    try {
+      return (await this.readProfiles())?.file ?? null
+    } catch (error) {
+      if (!(error instanceof HttpError) || error.status !== 404) throw error
+      // GitHub also returns 404 for inaccessible private repositories.
+      await this.rest('')
+      return null
     }
   }
 
   async updateProfiles(apply: (current: ProfilesFile) => ProfilesFile) {
     const url = '/contents/' + profileFile
     for (let attempt = 1; ; attempt++) {
-      const { sha, file: current } = await this.readProfiles(url)
+      const result = await this.readProfiles().catch((error: unknown) => {
+        if (error instanceof HttpError && error.status === 404) return null
+        throw error
+      })
+      if (!result) throw new Error(invalidProfiles)
+      const { sha, file: current } = result
       const file = apply(structuredClone(current))
       assertRetains(current, file)
       try {

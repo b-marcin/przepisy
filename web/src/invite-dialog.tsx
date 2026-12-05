@@ -3,7 +3,7 @@ import { Check, Clipboard, ExternalLink, Share2 } from 'lucide-react'
 import { useState } from 'react'
 import type { Profile } from '../../shared/recipe'
 import { inviteUrl, tokenTemplateUrl } from './invite'
-import type { Connection } from './settings'
+import type { Connection } from './device'
 import { GitHubSource, HttpError } from './source'
 
 export function InviteDialog({ connection, profile }: { connection: Connection; profile: Profile }) {

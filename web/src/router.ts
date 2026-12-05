@@ -2,19 +2,21 @@ import { useLayoutEffect, useSyncExternalStore } from 'react'
 import type { ListId, ProfileId, RecipeId } from '../../shared/recipe'
 
 import { favoriteListId, isListId, isProfileId, isRecipeId } from './profiles'
-import { inviteHref } from './invite'
+import { decodeInvite, inviteHref, type Invite } from './invite'
 
-type Route =
+type PageRoute =
   | { kind: 'library' }
   | { kind: 'settings' }
-  | { kind: 'invite'; payload: string }
   | { kind: 'lists' }
   | { kind: 'list'; profile: ProfileId; id: ListId | typeof favoriteListId }
   | { kind: 'recipe'; id: RecipeId }
   | { kind: 'cook'; id: RecipeId; step: number }
   | { kind: 'missing' }
 
-const routes: { pattern: RegExp; resolve: (match: RegExpExecArray, query: URLSearchParams) => Route }[] = [
+type Route = PageRoute | { kind: 'invite'; invite: Invite | null; id: number }
+type ParsedRoute = PageRoute | { kind: 'invite'; payload: string }
+
+const routes: { pattern: RegExp; resolve: (match: RegExpExecArray, query: URLSearchParams) => PageRoute }[] = [
   { pattern: /^\/$/, resolve: () => ({ kind: 'library' }) },
   { pattern: /^\/listy$/, resolve: () => ({ kind: 'lists' }) },
   { pattern: /^\/listy\/([^/]+)\/([^/]+)$/, resolve: ([, profile, id]) =>
@@ -36,7 +38,7 @@ export const cookHref = (id: RecipeId, step = 1) => recipeHref(id) + '/cook?krok
 
 const invitePrefix = inviteHref('')
 
-export function parseRoute(hash: string): Route {
+export function parseRoute(hash: string): ParsedRoute {
   if (hash.startsWith(invitePrefix)) return { kind: 'invite', payload: hash.slice(invitePrefix.length) }
   const [path, query] = (hash.slice(1) || '/').split('?')
   for (const { pattern, resolve } of routes) {
@@ -61,32 +63,36 @@ export function routeKey(route: Route) {
 }
 
 const listeners = new Set<() => void>()
-const inviteListeners = new Set<(route: InviteRoute | null) => void>()
 const positions = new Map<string, number>()
-type InviteRoute = Extract<Route, { kind: 'invite' }>
-type NavigationRoute = Exclude<Route, InviteRoute>
-let navigation: { hash: string; route: NavigationRoute; origin: ListRoute | null } =
-  navigationFor(parseRoute(location.hash))
+let nextInviteId = 0
 
-function navigationFor(route: Route, origin: ListRoute | null = null) {
-  if (route.kind === 'invite') return { hash: libraryHref, route: { kind: 'library' } satisfies NavigationRoute, origin: null }
-  return { hash: location.hash, route, origin }
+function inviteRoute(invite: Invite | null): Route {
+  return { kind: 'invite', invite, id: ++nextInviteId }
 }
 
-function clearInviteHash() {
-  history.replaceState(null, '', location.pathname + location.search + libraryHref)
-}
-
-export function takeInviteRoute(): InviteRoute | null {
+function readRoute(): Route {
   const route = parseRoute(location.hash)
-  if (route.kind !== 'invite') return null
-  clearInviteHash()
-  return route
+  if (route.kind !== 'invite') return route
+  history.replaceState(null, '', location.pathname + location.search + libraryHref)
+  return inviteRoute(decodeInvite(route.payload))
 }
 
-export function subscribeToInviteRoute(listener: (route: InviteRoute | null) => void) {
-  inviteListeners.add(listener)
-  return () => { inviteListeners.delete(listener) }
+let navigation: { route: Route; hash: string; origin: ListRoute | null } = {
+  route: readRoute(), hash: location.hash, origin: null,
+}
+
+function publish(route: Route, origin: ListRoute | null = null) {
+  navigation = { hash: location.hash, route, origin }
+  listeners.forEach((listener) => listener())
+}
+
+export function openInvite(invite: Invite | null) {
+  publish(inviteRoute(invite))
+}
+
+export function leaveInvite(href: typeof libraryHref | typeof settingsHref) {
+  if (location.hash !== href) location.hash = href
+  publish(href === libraryHref ? { kind: 'library' } : { kind: 'settings' })
 }
 
 function readOrigin(): ListRoute | null {
@@ -99,15 +105,12 @@ function readOrigin(): ListRoute | null {
 history.scrollRestoration = 'manual'
 if (navigation.route.kind === 'recipe') history.replaceState({ przepisyFrom: null }, '')
 window.addEventListener('hashchange', () => {
-  const route = parseRoute(location.hash)
-  if (route.kind === 'invite') clearInviteHash()
+  const route = readRoute()
   // Back and Forward retain the source recorded when a recipe entry was created.
   if (route.kind === 'recipe' && history.state === null) {
     history.replaceState({ przepisyFrom: listRouteHref(navigation.route) ?? null }, '')
   }
-  navigation = navigationFor(route, route.kind === 'recipe' ? readOrigin() : null)
-  inviteListeners.forEach((listener) => listener(route.kind === 'invite' ? route : null))
-  listeners.forEach((listener) => listener())
+  publish(route, route.kind === 'recipe' ? readOrigin() : null)
 })
 
 function subscribe(listener: () => void) {

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { accessToken, mockGitHubProfiles, profilesFixture, replacementToken } from './profiles-support'
 
 const repo = 'b-marcin/przepisy-data'
-const treeUrl = 'https://api.github.com/repos/b-marcin/przepisy-data/git/trees/HEAD?recursive=1'
+const profilesUrl = 'https://api.github.com/repos/b-marcin/przepisy-data/contents/profiles.json'
 const storageKeys = ['przepisy:connection', 'przepisy:device-profile']
 const invitePath = (profile: string, token = replacementToken) =>
   '#/zaproszenie/' + Buffer.from(JSON.stringify({ v: 1, repo, token, profile })).toString('base64url')
@@ -86,7 +86,7 @@ test('admin verifies and shares a member invite that sets up a fresh device', as
   const gate = Promise.withResolvers<void>()
   try {
     await mockGitHubProfiles(member)
-    await member.route(treeUrl, async (route) => { await gate.promise; await route.fallback() }, { times: 1 })
+    await member.route(profilesUrl, async (route) => { await gate.promise; await route.fallback() }, { times: 1 })
     await member.goto(shared.url)
     await expect(member.getByRole('heading', { name: 'Konfigurowanie urządzenia…' })).toBeVisible()
     expect(await member.evaluate(() => location.hash)).toBe('#/')
@@ -95,7 +95,7 @@ test('admin verifies and shares a member invite that sets up a fresh device', as
     gate.resolve()
     await expect(welcome(member)).toBeVisible()
     await expect(member.locator('.profile-chip')).toContainText('Olek')
-    expect(await deviceStorage(member)).toEqual([JSON.stringify({ repo, token: replacementToken }), '"olek"'])
+    expect(await deviceStorage(member)).toEqual([JSON.stringify({ repo, token: replacementToken, profile: 'olek' }), null])
     await expectHidden(member, replacementToken)
     await capture(member, info, 'accept-success')
     await member.getByRole('button', { name: 'Zamknij powitanie' }).click()
@@ -146,7 +146,7 @@ test('an already configured device keeps its repository, token and profile', asy
   await seedAdmin(page)
   const before = await deviceStorage(page)
   const requests: string[] = []
-  await page.route(treeUrl, (route) => {
+  await page.route(profilesUrl, (route) => {
     requests.push(route.request().headers().authorization)
     return route.fallback()
   })
@@ -163,6 +163,79 @@ test('an already configured device keeps its repository, token and profile', asy
   await page.goForward()
   await expect(page.getByRole('heading', { name: 'Biblioteka', exact: true })).toBeVisible()
   expect(await page.evaluate(() => location.hash)).toBe('#/')
+})
+
+test('the first tab to accept an invite keeps its assignment', async ({ context, page }) => {
+  const other = await context.newPage()
+  await mockGitHubProfiles(page)
+  await mockGitHubProfiles(other)
+  const gate = Promise.withResolvers<void>()
+  try {
+    await page.route(profilesUrl, async (route) => { await gate.promise; await route.fallback() }, { times: 1 })
+    await page.goto('./' + invitePath('olek', accessToken))
+    await expect(page.getByRole('heading', { name: 'Konfigurowanie urządzenia…' })).toBeVisible()
+    await other.goto('./' + invitePath('olek'))
+    await expect(welcome(other)).toBeVisible()
+    const saved = await deviceStorage(other)
+    const resumed = page.waitForResponse(profilesUrl)
+    gate.resolve()
+    await resumed
+    await expect(page.getByRole('heading', { name: 'To urządzenie jest już skonfigurowane.' })).toBeVisible()
+    expect(await deviceStorage(page)).toEqual(saved)
+    await expect(welcome(page)).toHaveCount(0)
+  } finally {
+    gate.resolve()
+    await other.close()
+  }
+})
+
+test('simultaneous invites preserve one device assignment without Web Locks', async ({ context, page }) => {
+  await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }))
+  const other = await context.newPage()
+  const gate = Promise.withResolvers<void>()
+  const pages = [page, other]
+  try {
+    await Promise.all(pages.map(async (tab, i) => {
+      await mockGitHubProfiles(tab)
+      const pending = tab.waitForRequest(profilesUrl)
+      await tab.route(profilesUrl, async (route) => { await gate.promise; await route.fallback() }, { times: 1 })
+      await tab.goto('./' + invitePath('olek', i === 0 ? accessToken : replacementToken))
+      await pending
+    }))
+    gate.resolve()
+    const result = await Promise.all(pages.map(async (tab) => {
+      const configured = tab.getByRole('heading', { name: 'To urządzenie jest już skonfigurowane.' })
+      await expect(welcome(tab).or(configured)).toBeVisible()
+      return welcome(tab).isVisible()
+    }))
+    expect(result.filter(Boolean)).toHaveLength(1)
+    const token = result[0] ? accessToken : replacementToken
+    expect(await deviceStorage(page)).toEqual([JSON.stringify({ repo, token, profile: 'olek' }), null])
+  } finally {
+    gate.resolve()
+    await other.close()
+  }
+})
+
+test('only synced active members can be invited while an addition is pending', async ({ page }) => {
+  await seedAdmin(page)
+  const gate = Promise.withResolvers<void>()
+  await page.route(profilesUrl, async (route) => {
+    if (route.request().method() === 'PUT') await gate.promise
+    await route.fallback()
+  })
+  try {
+    await people(page).getByLabel('Imię').fill('Jan')
+    await people(page).getByRole('button', { name: 'Dodaj', exact: true }).click()
+    const added = people(page).getByRole('listitem').filter({ hasText: 'Jan' })
+    await expect(added).toBeVisible()
+    await expect(added.getByRole('button', { name: 'Link zaproszenia' })).toHaveCount(0)
+    await expect(inviteTrigger(page)).toHaveCount(1)
+    gate.resolve()
+    await expect(added.getByRole('button', { name: 'Link zaproszenia' })).toBeVisible()
+  } finally {
+    gate.resolve()
+  }
 })
 
 const stale = 'Ten link jest nieaktualny. Poproś o nowy link.'
@@ -188,7 +261,7 @@ for (const { label, path, message, archived } of failures) test(`rejects ${label
 
 test('retries an offline invite after removing it from the URL', async ({ page }) => {
   await mockGitHubProfiles(page)
-  await page.route(treeUrl, (route) => route.abort('internetdisconnected'), { times: 1 })
+  await page.route(profilesUrl, (route) => route.abort('internetdisconnected'), { times: 1 })
   await page.goto('./' + invitePath('olek'))
   await expect(page.getByRole('alert')).toHaveText('Brak połączenia z internetem. Otwórz link ponownie, gdy będziesz online.')
   expect(await page.evaluate(() => location.hash)).toBe('#/')
@@ -214,5 +287,5 @@ for (const standalone of [false, true]) test(`pastes ${standalone ? 'a payload i
   await expect(welcome(page)).toBeVisible()
   await expect(page.getByText('Jeśli dodasz Przepisy do ekranu początkowego, otwórz tam aplikację i wklej ten sam link.')).toHaveCount(standalone ? 0 : 1)
   expect(await page.evaluate(() => location.hash)).toBe('#/')
-  expect(await deviceStorage(page)).toEqual([JSON.stringify({ repo, token: replacementToken }), '"olek"'])
+  expect(await deviceStorage(page)).toEqual([JSON.stringify({ repo, token: replacementToken, profile: 'olek' }), null])
 })

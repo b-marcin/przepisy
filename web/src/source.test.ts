@@ -75,6 +75,29 @@ describe('GitHubSource', () => {
   })
 })
 
+describe('inviteProfiles', () => {
+  it('reads the known file in one request', async () => {
+    const fetch = vi.fn().mockResolvedValue(profilesResponse(original, 'profiles'))
+    vi.stubGlobal('fetch', fetch)
+    expect(await source.inviteProfiles()).toEqual(original)
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([root + '/contents/profiles.json'])
+  })
+
+  it('treats a malformed file as a stale invite', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response({ sha: 'abc', content: 'e30=' })))
+    expect(await source.inviteProfiles()).toBeNull()
+  })
+
+  it.each([200, 404])('checks repository access after a missing file (repository HTTP %i)', async (status) => {
+    const fetch = vi.fn().mockResolvedValueOnce(response({}, 404)).mockResolvedValueOnce(response({}, status))
+    vi.stubGlobal('fetch', fetch)
+    const result = source.inviteProfiles()
+    if (status === 404) await expect(result).rejects.toMatchObject({ status: 404 })
+    else expect(await result).toBeNull()
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([root + '/contents/profiles.json', root])
+  })
+})
+
 describe('updateProfiles', () => {
   it('czyta i zapisuje wszystkie osoby z polskimi imionami przez Contents API', async () => {
     const before = applyProfileChanges(original, [{ kind: 'rename', id: original.profiles[1].id, name: 'Żaneta' }])

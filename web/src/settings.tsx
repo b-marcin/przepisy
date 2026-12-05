@@ -4,15 +4,16 @@ import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
 import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Profile, ProfileId } from '../../shared/recipe'
+import type { Connection } from './device'
 import { InviteDialog } from './invite-dialog'
-import { InvitePasteForm, type InviteRequest } from './invite-page'
+import { InvitePasteForm } from './invite-page'
 import { canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
+import { openInvite } from './router'
 import { activeProfiles, profileFile } from './profiles'
 import { GitHubSource } from './source'
 import { Avatar, Confirmation, Header } from './ui'
 
 export type Theme = 'system' | 'light' | 'dark'
-export interface Connection { token: string; repo: string }
 export const defaultRepo = 'b-marcin/przepisy-data'
 
 const themes = [
@@ -21,10 +22,9 @@ const themes = [
   { value: 'dark', label: 'Ciemny', Icon: Moon },
 ]
 
-export function Settings({ connection, store, theme, onTheme, onConnect, onProfile, onInvite }: {
+export function Settings({ connection, store, theme, onTheme, onConnect, onProfile }: {
   connection: Connection | null; store: LibraryStore | null; theme: Theme
-  onTheme: (theme: Theme) => void; onConnect: (connection: Connection | null) => void; onProfile: (id: ProfileId) => void
-  onInvite: (request: InviteRequest) => void
+  onTheme: (theme: Theme) => void; onConnect: (connection: Connection | null) => Promise<void>; onProfile: (id: ProfileId) => void
 }) {
   const [editing, setEditing] = useState(false)
   const [connecting, setConnecting] = useState(false)
@@ -36,7 +36,7 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
       <div className="settings-heading"><h1>{store ? 'Ustawienia' : 'Połącz bibliotekę'}</h1></div>
       {store && <ProfilePicker store={store} connection={connection} onProfile={onProfile} />}
       {store && <PeopleSettings store={store} connection={connection} />}
-      {!connection && <section className="settings-panel invite-paste-panel"><InvitePasteForm onInvite={onInvite} disabled={connecting} /></section>}
+      {!connection && <section className="settings-panel invite-paste-panel"><InvitePasteForm onInvite={openInvite} disabled={connecting} /></section>}
       <section className="settings-panel">
         <h2>Połączenie z GitHubem</h2>
         {!connection && <ol className="setup-steps">
@@ -49,8 +49,8 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
           {!editing && <button className="button quiet" disabled={disconnecting} onClick={() => setEditing(true)}>Zmień token</button>}
         </div>}
         {(!connection || editing) && <ConnectionForm key={connection ? 'replace' : 'setup'} connection={connection} connecting={connecting} disabled={disconnecting}
-          onConnecting={setConnecting} onCancel={() => setEditing(false)} onConnect={(next) => {
-            onConnect(next)
+          onConnecting={setConnecting} onCancel={() => setEditing(false)} onConnect={async (next) => {
+            await onConnect(next)
             setEditing(false)
           }} />}
       </section>
@@ -62,8 +62,8 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
           {themes.map(({ value, label, Icon }) => <Toggle key={value} className="chip" value={value}><Icon size={17} aria-hidden="true" />{label}</Toggle>)}
         </ToggleGroup>
       </section>
-      {store && <DeviceSettings store={store} connected={!!connection} connecting={connecting} onDisconnecting={setDisconnecting} disconnect={() => {
-        onConnect(null)
+      {store && <DeviceSettings store={store} connected={!!connection} connecting={connecting} onDisconnecting={setDisconnecting} disconnect={async () => {
+        await onConnect(null)
         setEditing(false)
       }} />}
     </main>
@@ -72,7 +72,7 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
 
 function ConnectionForm({ connection, connecting, disabled, onConnecting, onCancel, onConnect }: {
   connection: Connection | null; connecting: boolean; disabled: boolean; onConnecting: (value: boolean) => void
-  onCancel: () => void; onConnect: (connection: Connection) => void
+  onCancel: () => void; onConnect: (connection: Connection) => Promise<void>
 }) {
   const [error, setError] = useState('')
   async function connect(event: React.FormEvent<HTMLFormElement>) {
@@ -93,7 +93,7 @@ function ConnectionForm({ connection, connecting, disabled, onConnecting, onCanc
       await new GitHubSource(token, owner, name).snapshot()
       if (!form.isConnected) return
       form.reset()
-      onConnect({ token, repo })
+      await onConnect({ token, repo })
     } catch (error) {
       setError(error instanceof TypeError ? 'Nie udało się połączyć z GitHubem.' :
         error instanceof Error ? error.message : 'Nie udało się sprawdzić połączenia.')
@@ -171,6 +171,7 @@ function PeopleSettings({ store, connection }: { store: LibraryStore; connection
   const [archiveError, setArchiveError] = useState<string>()
   const profiles = profilesFor(state)
   if (!profiles || !canManageProfiles(state)) return null
+  const syncedActiveIds = new Set(activeProfiles(state.catalogue?.profiles ?? []).map(({ id }) => id))
   const hidden = profiles.filter(({ archived }) => archived)
   const pending = state.outbox.get(profileFile)?.kind === 'profiles'
 
@@ -188,7 +189,7 @@ function PeopleSettings({ store, connection }: { store: LibraryStore; connection
       {activeProfiles(profiles).map((profile) => <li className="person-row" key={profile.id}>
         <div className="person-identity"><ProfileIdentity profile={profile} /></div>
         <div className="person-actions">
-          {connection && profile.role === 'member' && <InviteDialog profile={profile} connection={connection} />}
+          {connection && profile.role === 'member' && syncedActiveIds.has(profile.id) && <InviteDialog profile={profile} connection={connection} />}
           <RenamePerson profile={profile} save={(name) => store.renameProfile(profile.id, name)} />
           {profile.role === 'member' && <Confirmation trigger="Ukryj" title={`Ukryć ${profile.name}?`}
             description={`${profile.name} zniknie z wyboru profilu. Ulubione, oceny i listy zostają zapisane i wrócą po przywróceniu.`}
@@ -292,7 +293,7 @@ function ProfileUnlock({ token, onUnlock }: { token: string; onUnlock: () => voi
 
 function DeviceSettings({ store, connected, connecting, onDisconnecting, disconnect }: {
   store: LibraryStore; connected: boolean; connecting: boolean
-  onDisconnecting: (value: boolean) => void; disconnect: () => void
+  onDisconnecting: (value: boolean) => void; disconnect: () => Promise<void>
 }) {
   const { status } = useSyncExternalStore(store.subscribe, store.getState)
   const [maintenance, setMaintenance] = useState('')
@@ -303,7 +304,7 @@ function DeviceSettings({ store, connected, connecting, onDisconnecting, disconn
     if (disconnectDevice) onDisconnecting(true)
     try {
       await store.reset(!disconnectDevice)
-      if (disconnectDevice) disconnect()
+      if (disconnectDevice) await disconnect()
       else {
         setMaintenance('Pamięć podręczna została wyczyszczona.')
         void store.sync()
