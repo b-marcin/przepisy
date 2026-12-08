@@ -213,6 +213,14 @@ it('falls back to REST for the session when GraphQL access is denied', async () 
   ])
 })
 
+it('treats a bare HTTP 429 as throttling without spending the REST budget', async () => {
+  const source = new GitHubSource('token', 'owner', 'recipes')
+  const fetch = vi.fn().mockImplementation(async () => new Response(null, { status: 429 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(source.readTexts(['first'])).rejects.toBeInstanceOf(RateLimitError)
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
 it('reads missing GraphQL results via REST and still tries GraphQL on the next read', async () => {
   const source = new GitHubSource('token', 'owner', 'recipes')
   const fetch = vi.fn()

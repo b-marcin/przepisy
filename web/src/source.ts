@@ -80,7 +80,7 @@ export class GitHubSource implements LibrarySource {
       cache: 'no-store',
     })
     if (response.status === 403 || response.status === 429) {
-      const limited = response.headers.get('x-ratelimit-remaining') === '0' ||
+      const limited = response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0' ||
         response.headers.has('retry-after') || /rate[ _]limit/i.test(await response.text())
       if (limited) throw new RateLimitError(retryTime(response.headers))
     }

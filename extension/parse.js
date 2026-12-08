@@ -137,7 +137,7 @@ var Cookidoo = (() => {
       return seconds === null ? null : seconds / 60
     }
     const ratingValue = text(doc, "recipe-card .core-rating__counter")
-    const ratingCount = text(doc, "recipe-card .core-rating__label")?.match(/^\(?([^\s)]+)/u)?.[1]
+    const ratingCount = text(doc, "recipe-card .core-rating__label")?.match(/^\(?(\d+(?:[.,\s]\d+)*(?:\s*[KM])?)(?=[\s)]|$)/iu)?.[1]
     const servings = (parameter("icon--servings") ?? text(doc, "#serving-size-section .recipe-content__subtitle"))
       ?.match(/^(\d+(?:[.,]\d+)?)\s+(.+)$/u)
     const nutrition = doc.querySelector("#nutrition-section")

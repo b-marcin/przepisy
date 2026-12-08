@@ -1,7 +1,7 @@
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
 import { ChefHat, Clock3, ExternalLink, Gauge, Heart, Star, Timer, Users } from 'lucide-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { categories } from '../../shared/categories'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel } from './food'
@@ -18,26 +18,20 @@ function Note({ id, note, store }: { id: Recipe['id']; note: string; store: Libr
   const [draft, setDraft] = useState<string>()
   const pending = useRef<{ value: string; timeout: number } | null>(null)
   const state = useSyncExternalStore(store.subscribe, store.getState)
-  function save() {
+  const save = useCallback(() => {
     const edit = pending.current
     if (!edit) return
     window.clearTimeout(edit.timeout)
     pending.current = null
     void store.edit(id, { note: edit.value })
-  }
-  useEffect(() => {
-    const flush = () => {
-      const edit = pending.current
-      if (!edit) return
-      window.clearTimeout(edit.timeout)
-      pending.current = null
-      void store.edit(id, { note: edit.value })
-    }
-    window.addEventListener('pagehide', flush)
-    return () => { window.removeEventListener('pagehide', flush); flush() }
+    setDraft(undefined)
   }, [id, store])
+  useEffect(() => {
+    window.addEventListener('pagehide', save)
+    return () => { window.removeEventListener('pagehide', save); save() }
+  }, [save])
   const value = draft ?? note
-  const status = value !== note && !pendingUser(state, id) ? 'Zapisywanie…'
+  const status = value !== note ? 'Zapisywanie…'
     : pendingUser(state, id) ? 'Zapisano na urządzeniu, wyślę po połączeniu' : 'Zapisano'
   return <section className="recipe-section">
     <div className="section-heading"><h2><label htmlFor="note">Moja notatka</label></h2><span className="muted note-status" role="status">{status}</span></div>

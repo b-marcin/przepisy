@@ -60,8 +60,8 @@ test("batch creates blobs and one fast-forward commit, deletes the old image, an
   assert.deepEqual(Buffer.from(tree[2].content), popupJSON)
 })
 
-test("422 refreshes the head and builds again with the same blob", async () => {
-  const { github, calls } = fixture([...success.slice(0, -1), new Response(null, { status: 422 }),
+for (const status of [409, 422]) test(status + " refreshes the head and builds again with the same blob", async () => {
+  const { github, calls } = fixture([...success.slice(0, -1), new Response(null, { status }),
     { object: { sha: "head2" } }, { tree: { sha: "base2" } }, { sha: "tree2" }, { sha: "commit2" }, {}])
   await github.flushBatch([{ recipe, photo }], new Map())
   assert.deepEqual(calls.map(({ method, path }) => [method, path]), [...paths,
@@ -95,4 +95,19 @@ test("one recursive tree request indexes existing recipes and matching images", 
     ids: new Set(["r42"]), images: new Map([["r42", ["images/r42.avif", "images/r42.jpg"]]])
   })
   assert.deepEqual(calls.map(call => call.path), ["/git/trees/HEAD?recursive=1"])
+})
+
+test("bulk reads wait on headerless rate limits but surface ordinary permission errors", async () => {
+  for (const response of [
+    new Response(null, { status: 429 }),
+    ok({ message: "You have exceeded a secondary rate limit." }, { status: 403 })
+  ]) {
+    const { github, notices, sleeps } = fixture([response, { tree: [] }])
+    assert.equal((await github.listLibrary()).ids.size, 0)
+    assert.deepEqual(sleeps, [60_000])
+    assert.deepEqual(notices, [60_000, null])
+  }
+  const denied = fixture([ok({ message: "Resource not accessible" }, { status: 403 })])
+  await assert.rejects(denied.github.listLibrary(), { status: 403 })
+  assert.deepEqual(denied.sleeps, [])
 })

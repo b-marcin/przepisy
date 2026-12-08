@@ -37,6 +37,7 @@ interface LibraryState {
 
 interface StoredLibrary {
   snapshot: Snapshot | undefined
+  treeSnapshot?: TreeSnapshot
   treeWithCategories?: TreeSnapshot
   outbox: Map<string, Write>
 }
@@ -236,20 +237,24 @@ export class LibraryStore {
       const saved = await get<StoredLibrary>(this.namespace, database)
       if (!saved) return
       this.publish({ outbox: saved.outbox })
-      // A 304 would reuse the old tree, which omitted categories.json.
-      this.tree = saved.treeWithCategories
+      // Older versions kept the server's ETag even after patching its files locally.
+      const legacyTree = saved.treeWithCategories
+      this.tree = saved.treeSnapshot ?? (legacyTree && { files: legacyTree.files })
       const catalogue = saved.snapshot && await this.readCatalogue(saved.snapshot, false).catch(() => null)
       if (!catalogue) return
       await this.photos.readCachedImages(catalogue)
       this.publish({ catalogue })
-    })()
+    })().catch((error: unknown) => {
+      this.hydrated = undefined
+      throw error
+    })
     return this.hydrated
   }
 
   private persist() {
     const saved: StoredLibrary = {
       snapshot: this.state.catalogue?.snapshot,
-      treeWithCategories: this.tree,
+      treeSnapshot: this.tree,
       outbox: new Map(this.state.outbox),
     }
     const write = this.persistence.then(() => set(this.namespace, saved, database))
@@ -459,9 +464,13 @@ export class LibraryStore {
           }
           await set(blobKey(sha), write.data, database)
         }
-        this.tree = { ...this.tree, files }
+        this.tree = { files }
         const outbox = new Map(this.state.outbox)
-        if (outbox.get(path) === write) outbox.delete(path)
+        const queued = outbox.get(path)
+        if (queued === write) outbox.delete(path)
+        else if (queued?.kind === 'profiles' && write.kind === 'profiles') {
+          outbox.set(path, { kind: 'profiles', changes: queued.changes.slice(write.changes.length) })
+        }
         this.publish({ catalogue: updated, outbox })
         await this.persist()
         if (write.kind === 'profiles') {

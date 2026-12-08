@@ -42,6 +42,7 @@ describe('trudność', () => {
 describe('ocena Cookidoo', () => {
   it.each([
     ['2.8K', 2800], ['1.2M', 1200000], ['59', 59], ['1,234', 1234], [' 2,8 k ', 2800],
+    ['12 345', 12345], ['1\u202f234\u202f567', 1234567], ['2.345', 2345], ['1 23', null],
     ['0', 0], ['1,23', null], ['-1', null], ['', null], ['garbage', null], ['9007199254740992', null],
   ])('odczytuje %j jako %j', (label, count) => expect(reviewCount(label)).toBe(count))
 
@@ -65,6 +66,10 @@ describe('gotowanie', () => {
     ['Piec 9-10 min (180°C), ostudzić przez 30 sek.', [600, 30]],
     ['Set aside for 1 h 5 min, then mix for 10–15 seconds.', [3900, 15]],
     ['12 godz. do wyrośnięcia', [43200]],
+    ['Odstawić na 1 godzinę 30 minut.', [5400]],
+    ['Mieszać przez 1 minutę 15 sekund.', [75]],
+    ['Leave for 1/2 hour, then bake for 1 1/4 hours.', [1800, 4500]],
+    ['Set aside for 1/4–1/2 h.', [1800]],
     ['Für 1 Std. 20 Min. stehen lassen', [4800]],
     ['Rozwałkować na 4-5 mm i piec w 180°C.', []],
   ])('rozpoznaje czas w „%s”', (text, expected) =>

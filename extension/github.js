@@ -152,7 +152,8 @@ export function createGitHub({ token, repo }, {
       const retryAfter = response.headers.get("retry-after")
       const remaining = response.headers.get("x-ratelimit-remaining")
       const reset = response.headers.get("x-ratelimit-reset")
-      if ([403, 429].includes(response.status) && (retryAfter !== null || remaining === "0")) {
+      if (response.status === 429 || (response.status === 403 &&
+          (retryAfter !== null || remaining === "0" || /rate[ _]limit/i.test(await response.text())))) {
         const delay = retryAfter !== null && Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 :
           reset && Number.isFinite(Number(reset)) ? Number(reset) * 1000 - now() : 60_000
         const wait = Math.max(1000, delay)
@@ -225,7 +226,7 @@ export function createGitHub({ token, repo }, {
         await git("/git/refs" + ref, "PATCH", { sha: commit.sha, force: false })
         return
       } catch (error) {
-        if (error.status !== 422 || attempt >= 5) throw error
+        if (![409, 422].includes(error.status) || attempt >= 5) throw error
       }
     }
   }

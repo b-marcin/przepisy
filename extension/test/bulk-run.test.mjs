@@ -135,3 +135,32 @@ test("a failed write never marks its captures saved or starts a later batch", as
   assert.equal(rows.filter(row => row.status === "skipped").length, 2)
   assert.equal(deps.library.ids.size, 0)
 })
+
+test("a background commit failure remains the cause when the current download also fails", async () => {
+  const writeError = new Error("Nie udało się zapisać partii.")
+  const failedBatch = Promise.withResolvers()
+  let expire
+  const updates = []
+  const { deps } = scenario({
+    schedule(callback) { expire = callback; return () => {} },
+    github: { flushBatch: async () => { throw writeError } },
+    fetchRecipeHtml: async url => {
+      if (url.endsWith("/r2")) {
+        expire()
+        await failedBatch.promise
+        return { status: 404 }
+      }
+      return { status: 200, finalUrl: url, html: "steps" }
+    },
+    update({ changed, processed }) {
+      for (const row of changed) {
+        updates.push([row.id, row.status, processed])
+        if (row.id === "r1" && row.status === "failed") failedBatch.resolve()
+      }
+    }
+  })
+  const { rows, fatal } = await runCapture(hits.slice(0, 3), deps)
+  assert.equal(fatal, writeError)
+  assert.deepEqual(rows.map(row => row.status), ["failed", "failed", "skipped"])
+  assert.ok(updates.some(([id, status, processed]) => id === "r2" && status === "failed" && processed === 2))
+})

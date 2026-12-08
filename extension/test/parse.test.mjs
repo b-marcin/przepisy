@@ -20,6 +20,15 @@ test("the logged-in Cookidoo fixture matches the recipe contract exactly", () =>
   assert.deepEqual(actual, expected)
 })
 
+test("keeps grouped and abbreviated review counts with their numeric suffix", () => {
+  const doc = fixtureDocument()
+  const label = doc.querySelector("recipe-card .core-rating__label")
+  for (const [display, count] of [["2,8 K oceny", "2,8 K"], ["(12\u202f345)", "12 345"]]) {
+    label.textContent = display
+    assert.equal(parseCookidoo(doc, url).recipe.rating.count, count)
+  }
+})
+
 test("the classic script returns a capture on repeated injection in the same world", () => {
   const code = readFileSync(new URL("../parse.js", import.meta.url), "utf8")
   const context = vm.createContext({ document: fixtureDocument(), location: { href: url }, URL })

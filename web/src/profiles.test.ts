@@ -74,6 +74,19 @@ it('stabilizuje dodawanie, gdy późniejsza zmiana imienia zwalnia nazwę', () =
   expect(applyProfileChanges(result, changes)).toEqual(result)
 })
 
+it('preserves a name claimed by another person before a queued rename arrives', () => {
+  const taken = { id: ewa, name: 'Ewa', role: 'member' as const, archived: true as const }
+  const remote = { ...file, profiles: [...file.profiles, taken] }
+  const changes: ProfileChange[] = [
+    { kind: 'rename', id: member.id, name: 'EWA' },
+    { kind: 'rename', id: admin.id, name: 'Alicja' },
+  ]
+  expect(() => assertRetains(remote, applyProfileChanges(remote, changes))).toThrow('Taka osoba już istnieje.')
+  const corrected = applyProfileChanges(remote, [...changes, { kind: 'rename', id: member.id, name: 'Oliwier' }])
+  expect(() => assertRetains(remote, corrected)).not.toThrow()
+  expect(corrected.profiles).toEqual([{ ...admin, name: 'Alicja' }, { ...member, name: 'Oliwier' }, taken])
+})
+
 it('odrzuca utratę osoby, zmianę roli, zmianę zestawu administratorów i ukrycie jedynego administratora', () => {
   for (const profiles of [[admin], [admin, { ...member, role: 'admin' as const }],
     [admin, member, { ...admin, id: ewa }], [member, { ...admin, id: ewa }],

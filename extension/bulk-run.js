@@ -126,13 +126,15 @@ export async function runCapture(hits, {
       } catch (error) {
         row.status = "failed"
         row.reason = error instanceof CookidooSessionError && missingSteps === 3 ? noSteps : error.message
-        if (writeError || error instanceof CookidooSessionError || error.name === "CookidooTabError") throw error
+        if (writeError) throw writeError
+        if (error instanceof CookidooSessionError || error.name === "CookidooTabError") throw error
         if (row.reason !== noSteps) missingSteps = 0
+      } finally {
+        processed++
+        current = null
+        send([row])
       }
-      processed++
-      current = null
       nextFetch = now() + 1500 + Math.floor(random() * 1001)
-      send([row])
       if (batch.length >= batchLimit || now() >= flushAt) await flush()
     }
   } catch (error) {

@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import 'fake-indexeddb/auto'
+import { set } from 'idb-keyval'
 import { expect, it, vi } from 'vitest'
 import type { ProfilesFile, RecipeId } from '../../shared/recipe'
 import { deviceProfile, LibraryStore, listsFor, profilesFor, userFor, visibleProfiles, viewingProfile } from './library-store'
+import { database } from './library-cache'
 import { applyProfileChanges, assertRetains, isListId, isProfileId, listPath, profileFile, userPath } from './profiles'
 import { GitHubSource, type LibrarySource } from './source'
 
@@ -177,6 +179,21 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
   expect(source.write).toHaveBeenCalledExactlyOnceWith(userPath(ala, id), expect.objectContaining({
     note: 'w trakcie', favorite: true,
   }), undefined)
+})
+
+it('can retry after a transient failure reading the saved library', async () => {
+  const { source } = profileRepository('retry-cache-read')
+  const store = new LibraryStore(Promise.resolve(source), 'retry-cache-read', () => true, ala)
+  const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementationOnce(() => {
+    throw new DOMException('Storage temporarily unavailable', 'UnknownError')
+  })
+  try {
+    expect(await store.sync()).toBe(false)
+    expect(await store.sync()).toBe(true)
+    expect(deviceProfile(store.getState())?.id).toBe(ala)
+  } finally {
+    read.mockRestore()
+  }
 })
 
 it('throttles successful tree polls and retries a failed poll immediately', async () => {
@@ -512,6 +529,38 @@ function profileRepository(namespace: string) {
   return { source, replaceProfiles, get remote() { return remote } }
 }
 
+it('observes a remote revert to the last polled tree after a local write and reload', async () => {
+  const repo = profileRepository('reverted-tree')
+  const snapshot = repo.source.snapshot
+  const source: LibrarySource = { ...repo.source, snapshot: async (previous) => {
+    const etag = JSON.stringify(repo.remote)
+    return previous?.etag === etag ? previous : { ...await snapshot(), etag }
+  } }
+  const open = () => new LibraryStore(Promise.resolve(source), 'reverted-tree', () => true, ala)
+  const store = open()
+  await store.sync()
+  expect(store.setProfileArchived(olek, true)).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(visibleProfiles(store.getState()).map(({ id }) => id)).toEqual([ala])
+
+  repo.replaceProfiles(config)
+  const reopened = open()
+  expect(await reopened.sync()).toBe(true)
+  expect(visibleProfiles(reopened.getState()).map(({ id }) => id)).toEqual([ala, olek])
+})
+
+it('refreshes trees saved by versions that kept an old ETag after local writes', async () => {
+  const namespace = 'legacy-tree-etag'
+  const { source } = profileRepository(namespace)
+  const original = await source.snapshot()
+  await set(namespace, { treeWithCategories: { files: {}, etag: 'original' }, outbox: new Map() }, database)
+  const store = new LibraryStore(Promise.resolve({
+    ...source, snapshot: async (previous) => previous?.etag === 'original' ? previous : original,
+  } satisfies LibrarySource), namespace, () => true, ala)
+  expect(await store.sync()).toBe(true)
+  expect(deviceProfile(store.getState())?.id).toBe(ala)
+})
+
 it('dodaje osobę bez dziedziczenia plików, zmienia imię, ukrywa i przywraca', async () => {
   const repo = profileRepository('manage-flow')
   const { source } = repo
@@ -631,6 +680,22 @@ it('zachowuje zmiany dopisane podczas zapisu profili i wysyła je dalej', async 
   expect(repo.source.updateProfiles).toHaveBeenCalledTimes(2)
   expect(repo.remote.profiles).toEqual([...config.profiles, { id: jan, name: 'Janek', role: 'member' }])
   expect(store.getState().outbox.size).toBe(0)
+})
+
+it('sends only outstanding profile changes after a concurrent edit', async () => {
+  const repo = profileRepository('acknowledged-rename')
+  const store = new LibraryStore(Promise.resolve(repo.source), 'acknowledged-rename', () => true, ala)
+  await store.sync()
+  const send = repo.source.updateProfiles.getMockImplementation()!
+  repo.source.updateProfiles.mockImplementationOnce(async (apply) => {
+    const written = await send(apply)
+    store.addProfile('Jan')
+    repo.replaceProfiles(applyProfileChanges(written.file, [{ kind: 'rename', id: olek, name: 'Aleksander' }]))
+    return written
+  })
+  expect(store.renameProfile(olek, 'Oliwier')).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(repo.remote.profiles.map(({ name }) => name)).toEqual(['Ala', 'Aleksander', 'Jan'])
 })
 
 it('wstrzymuje dane ukrytego profilu i wysyła oczekujące zmiany po przywróceniu', async () => {

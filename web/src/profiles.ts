@@ -98,6 +98,11 @@ export function assertRetains(before: ProfilesFile, after: ProfilesFile) {
     !activeProfiles(next.profiles).some(({ role }) => role === 'admin')) {
     throw new Error('Zmiana naruszyłaby skład osób w profiles.json. Nic nie zapisano.')
   }
+  for (const { id, name } of next.profiles) {
+    if (before.profiles.some((profile) => profile.id === id && profile.name === name)) continue
+    const checked = profileName(name, next.profiles, id)
+    if (checked.error !== undefined) throw new Error(checked.error)
+  }
 }
 
 export function newProfileId(name: string, taken: ReadonlySet<string>): ProfileId {

@@ -45,7 +45,7 @@ export function reviewCount(label: string): number | null {
   const compact = /^(\d+(?:[.,]\d+)?)\s*([KM])$/i.exec(text)
   const count = compact
     ? Math.round(Number(compact[1].replace(',', '.')) * (compact[2].toUpperCase() === 'K' ? 1_000 : 1_000_000))
-    : /^(?:\d+|\d{1,3}(?:,\d{3})+)$/.test(text) ? Number(text.replaceAll(',', '')) : NaN
+    : /^(?:\d+|\d{1,3}([.,\s])\d{3}(?:\1\d{3})*)$/.test(text) ? Number(text.replace(/[.,\s]/g, '')) : NaN
   return Number.isSafeInteger(count) ? count : null
 }
 
@@ -78,21 +78,29 @@ export function durationLabel(seconds: number) {
   return minutes ? minutesLabel(minutes) + (remaining ? ' ' + remaining + ' s' : '') : remaining + ' s'
 }
 
-const unitPattern = 'godz\\.?|hours?|hrs?\\.?|Std\\.?|h|min(?:ut(?:a|y)?|utes?|s)?\\.?|sek(?:und(?:a|y)?)?\\.?|sec(?:onds?|s)?\\.?|s'
-const quantity = '\\d+(?:[.,]\\d+)?(?:\\s*[–—-]\\s*\\d+(?:[.,]\\d+)?)?'
+const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|h|min(?:ut[ayę]?|utes?|s)?\\.?|sek(?:und[ayę]?)?\\.?|sec(?:onds?|s)?\\.?|s'
+const amountPattern = '(?:(?:\\d+\\s+)?\\d+\\s*/\\s*\\d+|\\d+(?:[.,]\\d+)?)'
+const quantity = amountPattern + '(?:\\s*[–—-]\\s*' + amountPattern + ')?'
 const part = '(' + quantity + ')\\s*(' + unitPattern + ')(?![\\p{L}\\d])'
 const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(?:' + part + ')(?:\\s+(?:' + part + '))*', 'giu')
+
+function durationAmount(value: string) {
+  const text = value.trim()
+  const fraction = /^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/.exec(text)
+  if (!fraction) return Number(text.replace(',', '.'))
+  const [, whole = '0', numerator, denominator] = fraction
+  return Number(whole) + Number(numerator) / Number(denominator)
+}
 
 export function detectDurations(text: string) {
   return Array.from(text.matchAll(durationPattern), (match) => ({
     text: match[0].replace(/\.$/, ''),
     index: match.index,
     seconds: Array.from(match[0].matchAll(new RegExp(part, 'giu')), ([, amount, unit]) => {
-      const end = amount.split(/[–—-]/).at(-1) ?? ''
       const factor = /^(g|h|std)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
-      return Number(end.trim().replace(',', '.')) * factor
+      return Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
     }).reduce((sum, seconds) => sum + seconds, 0),
-  })).filter(({ seconds }) => seconds > 0)
+  })).filter(({ seconds }) => Number.isFinite(seconds) && seconds > 0)
 }
 
 const ignored = new Set(['oraz', 'niesolonego', 'mielonego', 'suszonego', 'pieczony', 'pieczenia', 'lyzeczki',
