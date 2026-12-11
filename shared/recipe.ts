@@ -1,5 +1,5 @@
 // Source of truth for the data repo's files. The extension writes Recipe, and the web app writes profile data.
-// Each file has exactly one writer, so the two never race on the same path.
+// Tabs and devices can edit the same path concurrently.
 
 /** Cookidoo recipe id as it appears in the URL, e.g. "r111569". Also the file stem in the data repo. */
 export type RecipeId = string & { readonly __brand: "RecipeId" };
@@ -91,6 +91,8 @@ export interface UserData {
   rating: 1 | 2 | 3 | 4 | 5 | null; // the user's own stars, independent of Recipe.rating
   note: string; // free text, may be empty
   cookedOn: string[]; // ISO dates (YYYY-MM-DD), appended when cooking mode reaches the last step and the user confirms
+  /** IDs of recorded cooking events, used to recognize retries. Older dates have no IDs. */
+  cookingEventIds?: string[];
   updatedAt: string; // ISO 8601
 }
 

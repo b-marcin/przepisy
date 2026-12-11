@@ -20,14 +20,15 @@ export function Avatar({ name }: { name: string }) {
 export function PreviewBanner({ store, onReturn, owner }: { store: LibraryStore; onReturn?: () => void; owner?: Profile }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const profile = owner ?? viewingProfile(state)
-  if (!profile || profile.id === state.deviceId) return null
-  return <aside className="preview-banner" aria-label="Podgląd profilu">
+  const error = state.saveError && <p className="shell field-error" role="alert">{state.saveError}</p>
+  if (!profile || profile.id === state.deviceId) return error ?? null
+  return <>{error}<aside className="preview-banner" aria-label="Podgląd profilu">
     <div className="shell preview-inner">
       <Eye size={18} aria-hidden="true" />
       <p>Oglądasz profil: <strong>{profile.name}</strong> · tylko podgląd</p>
       <button className="button quiet" onClick={() => { onReturn?.(); store.view(null) }}>Wróć do siebie</button>
     </div>
-  </aside>
+  </aside></>
 }
 
 function ProfileHeader({ store, onSwitch }: { store: LibraryStore; onSwitch: () => void }) {

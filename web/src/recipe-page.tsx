@@ -16,6 +16,8 @@ const ratings: NonNullable<UserData['rating']>[] = [1, 2, 3, 4, 5]
 
 function Note({ id, note, store }: { id: Recipe['id']; note: string; store: LibraryStore }) {
   const [draft, setDraft] = useState<string>()
+  const [failed, setFailed] = useState(false)
+  const revision = useRef(0)
   const pending = useRef<{ value: string; timeout: number } | null>(null)
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const save = useCallback(() => {
@@ -23,21 +25,32 @@ function Note({ id, note, store }: { id: Recipe['id']; note: string; store: Libr
     if (!edit) return
     window.clearTimeout(edit.timeout)
     pending.current = null
-    void store.edit(id, { note: edit.value })
-    setDraft(undefined)
+    const saving = revision.current
+    setFailed(false)
+    void store.edit(id, { note: edit.value }).then(saved => {
+      if (revision.current !== saving) return
+      if (saved) setDraft(undefined)
+      else setFailed(true)
+    })
   }, [id, store])
   useEffect(() => {
     window.addEventListener('pagehide', save)
     return () => { window.removeEventListener('pagehide', save); save() }
   }, [save])
   const value = draft ?? note
-  const status = value !== note ? 'Zapisywanie…'
+  const status = failed ? 'Nie zapisano notatki.' : draft !== undefined ? 'Zapisywanie…'
     : pendingUser(state, id) ? 'Zapisano na urządzeniu, wyślę po połączeniu' : 'Zapisano'
   return <section className="recipe-section">
     <div className="section-heading"><h2><label htmlFor="note">Moja notatka</label></h2><span className="muted note-status" role="status">{status}</span></div>
+    {failed && <button className="button secondary" onClick={() => {
+      pending.current = { value, timeout: 0 }
+      save()
+    }}>Spróbuj ponownie</button>}
     <textarea id="note" rows={4} placeholder="Zapisz własne uwagi do przepisu…" value={value}
       onBlur={save} onChange={(event) => {
         const value = event.target.value
+        revision.current++
+        setFailed(false)
         setDraft(value)
         window.clearTimeout(pending.current?.timeout)
         pending.current = { value, timeout: window.setTimeout(save, 650) }

@@ -8,17 +8,27 @@ import tailwind from '@tailwindcss/vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
 function fixtures(): Plugin {
+  let testing = false
   const root = new URL('../fixtures/data/', import.meta.url)
   return {
     name: 'przepisy-fixtures',
     apply: 'serve',
+    configResolved(config) { testing = config.mode === 'test' },
     configureServer(server) {
       server.middlewares.use('/przepisy/__fixtures', async (req, res, next) => {
         try {
           const paths = await readdir(root, { recursive: true, withFileTypes: true })
-          const files = await Promise.all(paths.filter((entry) => entry.isFile()).map(async (entry) => {
+          const sources = paths.filter(entry => entry.isFile()).map(entry => {
             const file = join(entry.parentPath, entry.name)
-            const path = relative(fileURLToPath(root), file).split(sep).join('/')
+            return { file, path: relative(fileURLToPath(root), file).split(sep).join('/') }
+          }).filter(({ path }) => !testing || (!path.startsWith('images/') && path !== 'recipes/r111569.json'))
+          if (!sources.some(entry => entry.path === 'recipes/r111569.json')) {
+            sources.push(
+              { file: fileURLToPath(new URL('../synthetic/demo.json', root)), path: 'recipes/r111569.json' },
+              { file: fileURLToPath(new URL('./e2e/ingredient.png', import.meta.url)), path: 'images/r111569.png' },
+            )
+          }
+          const files = await Promise.all(sources.map(async ({ file, path }) => {
             const bytes = await readFile(file)
             return { path, bytes, sha: createHash('sha1').update(bytes).digest('hex') }
           }))

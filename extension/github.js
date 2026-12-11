@@ -1,5 +1,8 @@
 import { mergeCategories } from "./categories.js"
 
+export const noSteps = "Brak kroków. Czy jesteś zalogowany do Cookidoo?"
+export const hasSteps = recipe => recipe.stepGroups?.some(group => group.steps.some(step => step.segments?.length))
+
 const imageExtensions = new Map([
   ["image/avif", "avif"],
   ["image/jpeg", "jpg"],
@@ -77,7 +80,10 @@ export function createGitHub({ token, repo }, {
 
   async function readJson(path) {
     const file = await readFile(path)
-    if (file === null) return null
+    return file === null ? null : decodeJson(file)
+  }
+
+  function decodeJson(file) {
     const { sha, encoding, content } = file
     if (typeof sha !== "string" || !sha || encoding !== "base64" || typeof content !== "string") {
       throw new Error("GitHub zwrócił nieprawidłową zawartość pliku.")
@@ -94,12 +100,6 @@ export function createGitHub({ token, repo }, {
     })
   }
 
-  async function putFile(path, base64, message, sha) {
-    let response = await uploadFile(path, base64, message, sha)
-    if ([409, 422].includes(response.status)) response = await uploadFile(path, base64, message, (await getFile(path))?.sha)
-    if (!response.ok) throw new GitHubError(response.status)
-  }
-
   async function saveCategories(found, current) {
     const path = "categories.json"
     if (current === undefined) current = await readJson(path)
@@ -114,26 +114,13 @@ export function createGitHub({ token, repo }, {
     }
   }
 
-  async function saveRecipe({ recipe, imageUrl }, setStep) {
-    const recipePath = "recipes/" + recipe.id + ".json"
-    const current = await getFile(recipePath)
-    const message = (current ? "Zaktualizuj przepis: " : "Dodaj przepis: ") + recipe.title
-    let image = null
-    let withoutPhoto = false
-    if (imageUrl) {
-      try {
-        const { mime, extension, content } = await fetchPhoto(imageUrl)
-        const path = "images/" + recipe.id + "." + extension
-        await putFile(path, content, message, (await getFile(path))?.sha)
-        image = imageMetadata(path, mime)
-      } catch {
-        withoutPhoto = true
-      }
-    }
+  async function saveRecipe({ recipe, imageUrl }, setStep, overwrite = false) {
+    if (!hasSteps(recipe)) throw new Error(noSteps)
+    const photo = imageUrl ? await fetchPhoto(imageUrl, AbortSignal.timeout(30_000)).catch(() => null) : null
     setStep("recipe")
-    const json = recipeJson(recipe, image)
-    await putFile(recipePath, toBase64(new TextEncoder().encode(json)), message, current?.sha)
-    return { withoutPhoto }
+    const saved = await flushBatch([{ recipe, photo }], { single: true, overwrite })
+    if (!saved.size) throw new Error("Ten przepis jest już w bibliotece. Otwórz ponownie okno, aby go zaktualizować.")
+    return { withoutPhoto: Boolean(imageUrl && !saved.get(recipe.id)) }
   }
 
   let branch
@@ -165,11 +152,12 @@ export function createGitHub({ token, repo }, {
     }
   }
 
-  async function listLibrary() {
-    const snapshot = await git("/git/trees/HEAD?recursive=1")
+  async function listLibrary(revision = "HEAD") {
+    const path = "/git/trees/" + encodeURIComponent(revision)
+    const snapshot = await git(path + "?recursive=1")
     let entries = snapshot.tree
     if (snapshot.truncated) {
-      const root = await git("/git/trees/HEAD")
+      const root = await git(path)
       const folders = root.tree.filter(entry => entry.type === "tree" && ["recipes", "images"].includes(entry.path))
       entries = []
       for (const folder of folders) {
@@ -193,43 +181,63 @@ export function createGitHub({ token, repo }, {
     return { ids, images }
   }
 
-  async function flushBatch(captures, oldImages) {
-    if (!captures.length) return
-    const tree = []
-    const blob = (path, fields) => ({ path, mode: "100644", type: "blob", ...fields })
-    for (const { recipe, photo } of captures) {
-      let image = null
-      if (photo) {
-        const path = "images/" + recipe.id + "." + photo.extension
-        const { sha } = await git("/git/blobs", "POST", { content: photo.content, encoding: "base64" })
-        tree.push(blob(path, { sha }))
-        image = imageMetadata(path, photo.mime)
-      }
-      for (const path of oldImages.get(recipe.id) ?? []) {
-        if (path !== image?.path) tree.push(blob(path, { sha: null }))
-      }
-      tree.push(blob("recipes/" + recipe.id + ".json", { content: recipeJson(recipe, image) }))
+  async function flushBatch(captures, { overwrite = false, single = false } = {}) {
+    if (!captures.length) return new Map()
+    for (const { recipe } of captures) {
+      if (!hasSteps(recipe)) throw new Error(noSteps)
     }
-
+    const uploaded = new Map()
+    const blob = (path, fields) => ({ path, mode: "100644", type: "blob", ...fields })
     branch ??= (await git("")).default_branch
     const ref = "/heads/" + branch.split("/").map(encodeURIComponent).join("/")
     for (let attempt = 0; ; attempt++) {
       const { object: { sha: head } } = await git("/git/ref" + ref)
       const { tree: { sha: base_tree } } = await git("/git/commits/" + encodeURIComponent(head))
+      const library = await listLibrary(base_tree)
+      const pending = captures.filter(({ recipe }) => overwrite || !library.ids.has(recipe.id))
+      const published = new Map()
+      if (!pending.length) return published
+      const tree = []
+      for (const { recipe, photo } of pending) {
+        const recipePath = "recipes/" + recipe.id + ".json"
+        const images = library.images.get(recipe.id) ?? []
+        let image = null
+        if (photo) {
+          const path = "images/" + recipe.id + "." + photo.extension
+          if (!uploaded.has(path)) {
+            const { sha } = await git("/git/blobs", "POST", { content: photo.content, encoding: "base64" })
+            uploaded.set(path, sha)
+          }
+          tree.push(blob(path, { sha: uploaded.get(path) }))
+          image = imageMetadata(path, photo.mime)
+          for (const previous of images) {
+            if (previous !== path) tree.push(blob(previous, { sha: null }))
+          }
+        } else if (library.ids.has(recipe.id) && images.length) {
+          // Read the same revision as base_tree, including after a ref conflict.
+          const file = await git(contents(recipePath) + "?ref=" + encodeURIComponent(head))
+          const previous = decodeJson(file).data.image
+          if (images.includes(previous?.path)) image = previous
+        }
+        tree.push(blob(recipePath, { content: recipeJson(recipe, image) }))
+        published.set(recipe.id, image)
+      }
       const next = await git("/git/trees", "POST", { base_tree, tree })
-      const amount = captures.length
+      const amount = pending.length
       const noun = { one: "przepis", few: "przepisy", many: "przepisów" }[new Intl.PluralRules("pl").select(amount)]
-      const commit = await git("/git/commits", "POST", {
-        message: "Dodaj " + amount + " " + noun + " z Cookidoo", tree: next.sha, parents: [head]
-      })
+      const first = pending[0].recipe
+      const message = single
+        ? (library.ids.has(first.id) ? "Zaktualizuj przepis: " : "Dodaj przepis: ") + first.title
+        : "Dodaj " + amount + " " + noun + " z Cookidoo"
+      const commit = await git("/git/commits", "POST", { message, tree: next.sha, parents: [head] })
       try {
         await git("/git/refs" + ref, "PATCH", { sha: commit.sha, force: false })
-        return
+        return published
       } catch (error) {
         if (![409, 422].includes(error.status) || attempt >= 5) throw error
       }
     }
   }
 
-  return { checkConnection, getFile, readJson, putFile, saveRecipe, saveCategories, listLibrary, flushBatch }
+  return { checkConnection, getFile, readJson, saveRecipe, saveCategories, listLibrary, flushBatch }
 }

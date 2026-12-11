@@ -9,7 +9,7 @@ import type { Recipe, UserData } from '../../shared/recipe'
 import { categories } from '../../shared/categories'
 import { categoryNames } from './categories'
 import { difficultyLevel, minutesLabel, recipeCount, recipeSearch, reviewCount, type DifficultyLevel } from './food'
-import { LibraryStore, userFor, type SyncStatus } from './library-store'
+import { LibraryStore, userFor, viewingProfile, type SyncStatus } from './library-store'
 import { recipeHref, settingsHref } from './router'
 import { cn, CookidooRating, Header, RecipePhoto, StandIn } from './ui'
 
@@ -23,6 +23,7 @@ function syncLabel(status: SyncStatus): string {
     case 'idle': return 'Synchronizuj'
     case 'syncing': return 'Synchronizacja…'
     case 'synced': return 'Zsynchronizowano'
+    case 'pending': return 'Niewysłane zmiany'
     case 'offline': return 'Offline'
     case 'rateLimited': return rateLimitLabel(status.until)
     case 'authError': return 'Brak dostępu'
@@ -153,9 +154,11 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
     return [...counts.keys()].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b, 'pl'))
   }, [recipes])
   const bucket = buckets.find(({ value }) => time.includes(value))
+  const profile = viewingProfile(state)?.id
+  const user = useMemo(() => (recipe: Recipe) => userFor(state, recipe.id, profile),
+    [profile, state.catalogue?.users, state.outbox])
   const visible = useMemo(() => {
     const matches = recipeSearch(query)
-    const user = (recipe: Recipe) => userFor(state, recipe.id)
     return recipes.filter((recipe) => {
       const ids = categoryLookup?.get(recipe.id)
       if ((category.length && !ids?.some((id) => category.includes(id))) ||
@@ -167,7 +170,7 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
       const level = difficultyLevel(recipe.difficulty)
       return level !== null && difficulty.includes(level)
     }).sort((a, b) => sorters[sort].compare(a, b, user))
-  }, [recipes, query, favorite, bucket, tags, difficulty, category, categoryLookup, sort, state])
+  }, [recipes, query, favorite, bucket, tags, difficulty, category, categoryLookup, sort, user])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -175,7 +178,7 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
   const warning = auth || status === 'error'
   const label = syncLabel(state.status)
   const syncName = warning ? label + '. Otwórz ustawienia'
-    : status === 'synced' || status === 'offline' ? label + '. Synchronizuj' : label
+    : status === 'synced' || status === 'offline' || status === 'pending' ? label + '. Synchronizuj' : label
   const clear = () => updateView(emptyFilters)
   const toggleTag = (tag: string, pressed: boolean) => updateView({
     tags: pressed ? [...new Set([...view.tags, tag])] : view.tags.filter((selected) => selected !== tag),
@@ -202,6 +205,9 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
         </p>
       </div>
       {welcome}
+      {!!state.catalogue?.invalid.size && <p className="notice" role="alert">
+        Pominięto nieprawidłowe pliki: {[...state.catalogue.invalid].join(', ')}
+      </p>}
       {auth ? <StandIn icon={<KeyRound size={25} />} title="Brak dostępu do biblioteki">
         <p className="muted">Sprawdź token i nazwę repozytorium.</p>
         <a href={settingsHref} className="button primary">Otwórz ustawienia</a>
@@ -300,8 +306,8 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
         {state.catalogue && (recipes.length === 0 ? <EmptyLibrary /> : visible.length === 0
           ? <StandIn icon={<SearchX size={25} />} title="Brak wyników"><p className="muted">Spróbuj innego hasła lub zmień filtry.</p><button className="button secondary" onClick={clear}>Wyczyść filtry</button></StandIn>
           : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => {
-            const user = userFor(state, recipe.id)
-            return <RecipeCard key={recipe.id} recipe={recipe} store={store} favorite={user?.favorite} rating={user?.rating} />
+            const data = user(recipe)
+            return <RecipeCard key={recipe.id} recipe={recipe} store={store} favorite={data.favorite} rating={data.rating} />
           })}</ul>)}
       </>}
     </main>

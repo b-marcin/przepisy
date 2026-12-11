@@ -22,6 +22,7 @@ try {
   try {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } })
     await context.route('https://assets.tmecosys.com/**', (route) => route.fulfill({ body: ingredient, contentType: 'image/png' }))
+    await context.route('https://api.github.com/graphql', route => route.fulfill({ status: 403, json: {} }))
     await context.route('https://api.github.com/repos/b-marcin/przepisy-data/**', (route) => {
       const pathname = new URL(route.request().url()).pathname
       if (pathname.endsWith('/git/trees/HEAD')) return route.fulfill({ json: { tree: [

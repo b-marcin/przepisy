@@ -4,7 +4,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useRef, useSyncExternalStore, useState, type PointerEvent } from 'react'
 import type { Recipe, TmSetting } from '../../shared/recipe'
 import { durationLabel, today } from './food'
-import { canEdit, LibraryStore, userFor } from './library-store'
+import { canEdit, LibraryStore } from './library-store'
 import { Ingredients, readLocal, StepContent, TmSettingValues, useChecklist } from './recipe-parts'
 import { cookHref, recipeHref } from './router'
 import { Confirmation, PreviewBanner, StandIn } from './ui'
@@ -38,7 +38,9 @@ function useTimers(recipeId: Recipe['id']) {
     audio.current ??= new AudioContext()
     if (audio.current.state === 'suspended') void audio.current.resume().catch(() => {})
   }, [])
+  const active = timers.some(timer => !timer.alerted)
   useEffect(() => {
+    if (!active) return
     function tick() {
       const time = Date.now()
       const expired = current.current.some(({ end, alerted }) => end <= time && !alerted)
@@ -67,9 +69,11 @@ function useTimers(recipeId: Recipe['id']) {
       document.removeEventListener('visibilitychange', tick)
       document.removeEventListener('pointerdown', unlockAudio)
       document.removeEventListener('keydown', unlockAudio)
-      if (audio.current) void audio.current.close().catch(() => {})
     }
-  }, [write, unlockAudio])
+  }, [write, unlockAudio, active])
+  useEffect(() => () => {
+    if (audio.current) void audio.current.close().catch(() => {})
+  }, [])
   return {
     timers, now,
     start(seconds: number, label: string) {
@@ -133,7 +137,8 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   const steps = recipe.stepGroups.flatMap(({ title, steps }) => steps.map((step) => ({ title, step })))
   const position = Math.min(index, steps.length || 1)
   const step = steps[position - 1]
-  const editable = canEdit(useSyncExternalStore(store.subscribe, store.getState))
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const editable = canEdit(state)
   const settings = step?.step.segments.flatMap((segment) => segment.kind === 'tm' ? [segment.setting] : []) ?? []
   const checklist = useChecklist(recipe.id)
   const clock = useTimers(recipe.id)
@@ -177,9 +182,8 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
     const dx = event.clientX - start.x
     if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(event.clientY - start.y) * 1.5) navigate(dx < 0 ? 1 : -1)
   }
-  function finish() {
-    const user = userFor(store.getState(), recipe.id)
-    void store.edit(recipe.id, { cookedOn: [...user.cookedOn, today()] })
+  async function finish() {
+    if (!await store.recordCooking(recipe.id, today())) return
     checklist.reset()
     location.hash = recipeHref(recipe.id)
   }

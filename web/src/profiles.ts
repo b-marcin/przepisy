@@ -56,13 +56,23 @@ export function activeProfiles(profiles: readonly Profile[]) {
   return profiles.filter(({ archived }) => !archived)
 }
 
+export class ProfileConflict extends Error {}
+
 export function applyProfileChanges(file: ProfilesFile, changes: readonly ProfileChange[]): ProfilesFile {
   const profiles = [...file.profiles]
+  const collisions = new Set<ProfileId>()
+  const allocated = new Set(file.profiles.map(person => person.id))
+  for (const change of changes) {
+    if (change.kind !== 'add') continue
+    if (allocated.has(change.id)) collisions.add(change.id)
+    allocated.add(change.id)
+  }
   // A later rename can free a name that blocked an add during conflict replay.
   let previous: Profile[]
   do {
     previous = [...profiles]
     for (const change of changes) {
+      if (collisions.has(change.id)) continue
       const index = profiles.findIndex(({ id }) => id === change.id)
       const profile = profiles[index]
       switch (change.kind) {
@@ -90,6 +100,27 @@ export function applyProfileChanges(file: ProfilesFile, changes: readonly Profil
   return { ...file, profiles }
 }
 
+export function replayProfiles(file: ProfilesFile, changes: readonly ProfileChange[]) {
+  const additions = changes.filter(change => change.kind === 'add')
+  if (new Set(additions.map(change => change.id)).size !== additions.length) {
+    throw new ProfileConflict('Dwie osoby mają ten sam identyfikator.')
+  }
+  const result = applyProfileChanges(file, changes)
+  for (const change of additions) {
+    const existing = file.profiles.find(person => person.id === change.id)
+    if (existing) {
+      const expected = applyProfileChanges({ schema: 1, profiles: [] }, changes.filter(item => item.id === change.id)).profiles[0]
+      if (existing.role !== 'member' || existing.name !== expected.name || existing.archived !== expected.archived) {
+        throw new ProfileConflict('Identyfikator osoby jest już zajęty: ' + change.id)
+      }
+    } else if (!result.profiles.some(person => person.id === change.id)) {
+      throw new ProfileConflict('Taka osoba już istnieje: ' + change.name)
+    }
+  }
+  assertRetains(file, result)
+  return result
+}
+
 export function assertRetains(before: ProfilesFile, after: ProfilesFile) {
   const next = parseProfiles(after)
   const roles = new Map(next?.profiles.map(({ id, role }) => [id, role]))
@@ -101,15 +132,15 @@ export function assertRetains(before: ProfilesFile, after: ProfilesFile) {
   for (const { id, name } of next.profiles) {
     if (before.profiles.some((profile) => profile.id === id && profile.name === name)) continue
     const checked = profileName(name, next.profiles, id)
-    if (checked.error !== undefined) throw new Error(checked.error)
+    if (checked.error !== undefined) throw new ProfileConflict(checked.error)
   }
 }
 
 export function newProfileId(name: string, taken: ReadonlySet<string>): ProfileId {
   const base = name.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu, '').replace(/ł/g, 'l')
     .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'osoba'
-  let id = base
-  for (let suffix = 2; taken.has(id); suffix++) id = base + '-' + suffix
+  let id = base + '-' + crypto.randomUUID()
+  while (taken.has(id)) id = base + '-' + crypto.randomUUID()
   if (!isProfileId(id)) throw new Error('Nie udało się utworzyć identyfikatora osoby.')
   return id
 }

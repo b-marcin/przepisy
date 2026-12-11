@@ -1,0 +1,160 @@
+{
+  "schema": 1,
+  "id": "r111569",
+  "source": {
+    "site": "cookidoo",
+    "url": "https://cookidoo.pl/recipes/recipe/pl/r111569",
+    "capturedAt": "2026-11-25T12:00:00.000Z"
+  },
+  "lang": "pl",
+  "title": "Szwedzkie pierniczki",
+  "image": {
+    "path": "images/r111569.png",
+    "mime": "image/png",
+    "width": 32,
+    "height": 32
+  },
+  "rating": {
+    "value": 4.6,
+    "count": "2.8K"
+  },
+  "times": {
+    "prepMin": 20,
+    "totalMin": 80
+  },
+  "servings": {
+    "amount": 24,
+    "unit": "porcje"
+  },
+  "difficulty": "łatwy",
+  "devices": [
+    "TM7",
+    "TM6",
+    "TM5"
+  ],
+  "appliances": [
+    "piekarnik"
+  ],
+  "utensils": [
+    "foremki"
+  ],
+  "ingredientGroups": [
+    {
+      "title": null,
+      "items": [
+        {
+          "text": "150 g miodu",
+          "note": null
+        },
+        {
+          "text": "masło",
+          "note": null
+        },
+        {
+          "text": "cukier",
+          "note": null
+        },
+        {
+          "text": "mąka",
+          "note": null
+        },
+        {
+          "text": "imbir",
+          "note": null
+        },
+        {
+          "text": "cynamon",
+          "note": null
+        },
+        {
+          "text": "kardamon",
+          "note": null
+        },
+        {
+          "text": "sól",
+          "note": null
+        },
+        {
+          "text": "jajko",
+          "note": null
+        },
+        {
+          "text": "kakao",
+          "note": null
+        },
+        {
+          "text": "goździki",
+          "note": null
+        },
+        {
+          "text": "soda",
+          "note": null
+        }
+      ]
+    }
+  ],
+  "stepGroups": [
+    {
+      "title": null,
+      "steps": [
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Wymieszaj miód, masło i cukier "
+            },
+            {
+              "kind": "tm",
+              "setting": {
+                "raw": "6 min/70°C/obr. 1",
+                "durationSec": 360,
+                "temperature": "70°C",
+                "speed": "1",
+                "reverse": false,
+                "mode": null,
+                "glyphs": []
+              }
+            },
+            {
+              "kind": "text",
+              "text": "."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Dodaj pozostałe składniki, zagnieć ciasto i schładzaj przez 30 min."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Wytnij gwiazdki i serca."
+            }
+          ]
+        },
+        {
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Piec 9-10 min."
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "tips": [
+    "Ostudź na kratce."
+  ],
+  "nutrition": null,
+  "tags": [
+    "Desery",
+    "Ciasteczka"
+  ],
+  "country": "Polska"
+}

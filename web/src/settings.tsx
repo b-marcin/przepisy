@@ -7,7 +7,7 @@ import type { Profile, ProfileId } from '../../shared/recipe'
 import type { Connection } from './device'
 import { InviteDialog } from './invite-dialog'
 import { InvitePasteForm } from './invite-page'
-import { canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
+import { canEdit, canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
 import { openInvite } from './router'
 import { activeProfiles, profileFile } from './profiles'
 import { GitHubSource } from './source'
@@ -182,9 +182,15 @@ function PeopleSettings({ store, connection }: { store: LibraryStore; connection
   return <section className="settings-panel people-panel" aria-labelledby={headingId}>
     <div className="people-heading">
       <h2 id={headingId}>Osoby</h2>
-      <p className="people-status muted" role="status">{pending && (state.status.kind === 'offline'
+      <p className="people-status muted" role="status">{pending && !state.profileConflict && (state.status.kind === 'offline'
         ? 'Zmiana zostanie wysłana po połączeniu z internetem.' : 'Zapisywanie…')}</p>
     </div>
+    {state.profileConflict && <div role="alert" className="field-error">
+      <p>{state.profileConflict}</p>
+      <Confirmation trigger="Odrzuć zmiany osób" title="Odrzucić niewysłane zmiany osób?"
+        description="Wszystkie oczekujące zmiany osób zostaną odrzucone." action="Odrzuć zmiany"
+        onConfirm={() => void store.discardProfileConflict()} />
+    </div>}
     <ul className="people-list">
       {activeProfiles(profiles).map((profile) => <li className="person-row" key={profile.id}>
         <div className="person-identity"><ProfileIdentity profile={profile} /></div>
@@ -295,7 +301,8 @@ function DeviceSettings({ store, connected, connecting, onDisconnecting, disconn
   store: LibraryStore; connected: boolean; connecting: boolean
   onDisconnecting: (value: boolean) => void; disconnect: () => Promise<void>
 }) {
-  const { status } = useSyncExternalStore(store.subscribe, store.getState)
+  const state = useSyncExternalStore(store.subscribe, store.getState)
+  const { status, listConflicts } = state
   const [maintenance, setMaintenance] = useState('')
   const [busy, setBusy] = useState(false)
   async function reset(disconnectDevice: boolean) {
@@ -318,6 +325,12 @@ function DeviceSettings({ store, connected, connecting, onDisconnecting, disconn
   }
   return <section className="settings-panel">
     <h2>To urządzenie</h2>
+    {canEdit(state) && [...listConflicts].map(([path, message]) => <div key={path} className="notice">
+      <p role="alert">{message}</p>
+      <Confirmation trigger="Odrzuć lokalną zmianę" title="Odrzucić lokalną zmianę?"
+        description="Niewysłane zmiany tej listy zostaną usunięte z urządzenia. Pozostałe listy i przepisy pozostaną bez zmian."
+        action="Odrzuć zmianę" onConfirm={() => void store.discardListConflict(path)} />
+    </div>)}
     <div className="device-actions">
       <button className="button secondary" disabled={busy || status.kind === 'syncing'} onClick={() => { setMaintenance(''); void store.sync() }}>
         <RefreshCw size={16} aria-hidden="true" />{status.kind === 'syncing' ? 'Synchronizacja…' : 'Synchronizuj'}
@@ -328,6 +341,7 @@ function DeviceSettings({ store, connected, connecting, onDisconnecting, disconn
     </div>
     <p className="muted" role="status">
       {maintenance || (status.kind === 'synced' ? 'Ostatnia synchronizacja: ' + new Intl.DateTimeFormat('pl', { dateStyle: 'short', timeStyle: 'short' }).format(status.at)
+        : status.kind === 'pending' ? (state.previewId ? 'Wróć do swojego profilu, aby wysłać zmiany.' : 'Na urządzeniu są niewysłane zmiany.')
         : status.kind === 'authError' ? 'GitHub odmówił dostępu. Sprawdź token i repozytorium.'
         : status.kind === 'offline' ? 'Brak połączenia z internetem.' : status.kind === 'error' ? status.message : '')}
     </p>

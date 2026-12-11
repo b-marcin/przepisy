@@ -1,11 +1,11 @@
 import { CookidooSessionError } from "./bulk-search.js"
+import { hasSteps, noSteps } from "./github.js"
 
-const noSteps = "Brak kroków. Czy jesteś zalogowany do Cookidoo?"
 const batchLimit = 10
 const batchAge = 60_000
 
 export async function runCapture(hits, {
-  origin, lang, fetchRecipeHtml, parse, fetchPhoto, github, library, sleep, now = Date.now,
+  origin, lang, overwrite = false, fetchRecipeHtml, parse, fetchPhoto, github, library, sleep, now = Date.now,
   random = Math.random, stopping = () => false, update = () => {},
   schedule = (callback, delay) => {
     const timer = setTimeout(callback, delay)
@@ -30,8 +30,9 @@ export async function runCapture(hits, {
 
   async function publish(captures) {
     const changed = captures.map(capture => capture.row)
+    let committed
     try {
-      await github.flushBatch(captures, library.images)
+      committed = await github.flushBatch(captures, { overwrite })
     } catch (error) {
       writeError = error
       for (const row of changed) {
@@ -41,12 +42,15 @@ export async function runCapture(hits, {
       send(changed)
       throw error
     }
-    for (const { row, recipe, photo } of captures) {
-      row.status = photo ? "saved" : "withoutPhoto"
+    for (const { row, recipe } of captures) {
       library.ids.add(recipe.id)
-      library.images.set(recipe.id, photo ? ["images/" + recipe.id + "." + photo.extension] : [])
+      if (!committed.has(recipe.id)) {
+        row.status = "skipped"
+        continue
+      }
+      saved++
+      row.status = committed.get(recipe.id) ? "saved" : "withoutPhoto"
     }
-    saved += captures.length
     send(changed)
   }
 
@@ -104,7 +108,7 @@ export async function runCapture(hits, {
         const html = await getRecipe(url)
         const parsed = parse(html, url)
         if (!parsed?.recipe) throw new Error(parsed?.error ?? "Nie udało się odczytać przepisu Cookidoo.")
-        if (!parsed.recipe.stepGroups.some(group => group.steps.some(step => step.segments.length))) {
+        if (!hasSteps(parsed.recipe)) {
           missingSteps++
           if (missingSteps === 3) throw new CookidooSessionError()
           throw new Error(noSteps)

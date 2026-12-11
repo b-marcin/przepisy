@@ -25,11 +25,23 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: web/package-lock.json
+          cache-dependency-path: |
+            web/package-lock.json
+            extension/package-lock.json
+      - run: npm ci && npm test
+        working-directory: extension
       - run: npm ci
+        working-directory: web
+      - run: npm test
         working-directory: web
       - run: npm run build
         working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - run: npm run e2e && node e2e/pwa-smoke.mjs
+        working-directory: web
+      - name: Package the unpacked Chrome and Edge extension
+        run: git archive --format=zip --output=web/dist/przepisy-extension.zip HEAD:extension manifest.json '*.html' '*.js' '*.css' 'icons/*.png'
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -49,10 +49,10 @@ test("recipe lookup uses a fresh Cookidoo token in MAIN and refreshes once on a 
   assert.equal(tokens, 2)
 })
 
-test("popup keeps the saved state and recipe link when category lookup throws", { timeout: 2000 }, async context => {
+test("popup keeps the saved state and recipe link when category lookup throws", { timeout: 8000 }, async context => {
   const parsed = { imageUrl: null, recipe: {
     id: route.id, title: "Zupa", lang: "de", times: { totalMin: 30 }, servings: null,
-    ingredientGroups: [{ items: [{}] }], stepGroups: [{ steps: [{}] }]
+    ingredientGroups: [{ items: [{}] }], stepGroups: [{ steps: [{ segments: [{}] }] }]
   } }
   const operations = []
   stubGlobal(context, "Cookidoo", Cookidoo)
@@ -72,7 +72,11 @@ test("popup keeps the saved state and recipe link when category lookup throws", 
     if (pathname.endsWith("/git/trees/HEAD")) {
       return Response.json({ tree: [{ path: "recipes/r42.json", type: "blob" }] })
     }
-    return new Response(null, { status: init.method === "PUT" ? 200 : 404 })
+    if (pathname.endsWith("/git/trees/base")) return Response.json({ tree: [] })
+    if (pathname.includes("/git/") || pathname.endsWith("/owner/repo")) {
+      return Response.json({ default_branch: "main", object: { sha: "head" }, tree: { sha: "base" }, sha: "ok" })
+    }
+    return new Response(null, { status: 404 })
   })
 
   const ready = Promise.withResolvers()
@@ -98,7 +102,7 @@ test("popup keeps the saved state and recipe link when category lookup throws", 
   assert.match(html, /Kategorie uzupełnimy przy następnym zapisie/)
   assert.match(html, /#\/r\/r42/)
   assert.deepEqual(operations, ["token", "post"])
-  assert.deepEqual(calls.filter(([, method]) => method === "PUT"), [["/repos/owner/repo/contents/recipes/r42.json", "PUT"]])
+  assert.deepEqual(calls.filter(([, method]) => method === "PATCH"), [["/repos/owner/repo/git/refs/heads/main", "PATCH"]])
 })
 
 test("bulk filter backfills the library and a completed run refreshes its saved recipe", { timeout: 8000 }, async context => {
@@ -138,6 +142,7 @@ test("bulk filter backfills the library and a completed run refreshes its saved 
   context.mock.method(globalThis, "fetch", async (url, init) => {
     const path = new URL(url).pathname.replace(/^\/repos\/[^/]+\/[^/]+/, "")
     switch (path) {
+      case "/git/trees/tree":
       case "/git/trees/HEAD":
         return Response.json({ tree: (committed ? ["r42", "r43"] : ["r42"]).map(id => ({
           path: "recipes/" + id + ".json", type: "blob"

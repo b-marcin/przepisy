@@ -4,10 +4,11 @@ var Cookidoo = (() => {
   const glyphRegistry = { e001: { mode: "dough" } }
   const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
   const number = "\\d+(?:[.,]\\d+)?"
+  const quantity = "(?:(?:\\d+\\s+)?\\d+\\s*/\\s*\\d+|" + number + ")"
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
   const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
   const durationPattern = new RegExp(
-    "(?<![\\d.,])(" + number + ")(?:\\s*[-–—]\\s*(" + number + "))?\\s*(" +
+    "(?<![\\d.,])(" + quantity + ")(?:\\s*[-–—]\\s*(" + quantity + "))?\\s*(" +
     alternatives(Object.keys(units)) + ")(?![\\p{L}\\d])", "giu"
   )
   const speedPattern = new RegExp(
@@ -41,10 +42,18 @@ var Cookidoo = (() => {
     return match ? { origin: url.origin, lang: match[1] } : null
   }
 
+  function durationAmount(value) {
+    const fraction = /^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/.exec(value)
+    if (!fraction) return decimal(value)
+    const [, whole = "0", numerator, denominator] = fraction
+    return Number(whole) + Number(numerator) / Number(denominator)
+  }
+
   function durationSeconds(value) {
     const matches = Array.from(value.matchAll(durationPattern))
-    return matches.length ? matches.reduce((total, [, start, end, unit]) =>
-      total + Math.max(decimal(start), decimal(end ?? start)) * units[unit.toLowerCase()], 0) : null
+    const seconds = matches.reduce((total, [, start, end, unit]) =>
+      total + Math.max(durationAmount(start), durationAmount(end ?? start)) * units[unit.toLowerCase()], 0)
+    return Number.isFinite(seconds) && seconds > 0 ? seconds : null
   }
 
   function parseSetting(value) {

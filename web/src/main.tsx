@@ -92,7 +92,6 @@ function App() {
         setDevice(current)
         return
       }
-      store?.view(null)
       applyDevice({ connection, profile: id })
       location.hash = libraryHref
     })}

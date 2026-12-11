@@ -4,7 +4,7 @@ import test from "node:test"
 import vm from "node:vm"
 import { CookidooSessionError, createSearchClient, searchRecipes, thumbnail } from "../bulk-search.js"
 
-const fixture = JSON.parse(readFileSync(new URL("../../fixtures/cookidoo/algolia-search.json", import.meta.url), "utf8"))
+const fixture = JSON.parse(readFileSync(new URL("../../fixtures/synthetic/algolia-search.json", import.meta.url), "utf8"))
 const code = readFileSync(new URL("../search-hook.js", import.meta.url), "utf8")
 const request = fixture.requestBody.requests[0]
 const thresholds = { rating: 4.6, reviews: 1000 }
@@ -137,7 +137,7 @@ test("403 refreshes the secured key once and a redirected token request fails as
   })
   assert.equal(await client(request), result)
   assert.equal(await client(request), result)
-  assert.deepEqual(keys, ["<SECURED_KEY_REDACTED>", "refreshed", "refreshed"])
+  assert.deepEqual(keys, ["test", "refreshed", "refreshed"])
   await assert.rejects(createSearchClient(captured, {
     post: async () => ({ status: 401 }), token: async () => ({ ok: true, redirected: true, apiKey: "ignored" })
   })(request), CookidooSessionError)

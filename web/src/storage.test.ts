@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import 'fake-indexeddb/auto'
+import { act, fireEvent, render } from '@testing-library/react'
+import { createElement } from 'react'
+import { set } from 'idb-keyval'
+import { expect, it, vi } from 'vitest'
+import type { Recipe } from '../../shared/recipe'
+import fixture from '../../fixtures/data/recipes/r900001.json?raw'
+import { database } from './library-cache'
+import { LibraryStore, userFor } from './library-store'
+import { newProfileId, userPath } from './profiles'
+import { RecipePage } from './recipe-page'
+import type { LibrarySource } from './source'
+import type { Write } from './outbox'
+
+const recipe: Recipe = JSON.parse(fixture)
+const profile = newProfileId('Ada', new Set())
+const path = userPath(profile, recipe.id)
+const config = { schema: 1, profiles: [{ id: profile, name: 'Ada', role: 'member' }] }
+const good = 'recipes/' + recipe.id + '.json'
+
+function setup(namespace: string, extra: Record<string, string> = {}) {
+  const values: Record<string, string> = { 'profiles.json': JSON.stringify(config), [good]: fixture, ...extra }
+  const files = Object.fromEntries(Object.keys(values).map(p => [p, namespace + p]))
+  const source: LibrarySource = {
+    snapshot: async () => ({ files }),
+    readTexts: async keys => new Map(keys.map(sha => [sha, values[sha.slice(namespace.length)]])),
+    write: vi.fn(async () => namespace + '-saved'),
+    readBlob: async () => { throw Error('Unexpected image read') },
+    updateProfiles: async () => { throw Error('Unexpected profile edit') },
+    delete: async () => { throw Error('Unexpected delete') },
+  }
+  return { source, open: (online = true) => new LibraryStore(Promise.resolve(source), namespace, () => online, profile) }
+}
+
+it('rechecks admin rights on the remote profile file before publishing a queued change', async () => {
+  const { source, open } = setup('demotion', {
+    'profiles.json': JSON.stringify({ schema: 1, profiles: [{ id: profile, name: 'Ada', role: 'admin' }] }),
+  })
+  const publish = vi.fn()
+  source.updateProfiles = async apply => {
+    const file = apply({ schema: 1, profiles: [
+      { id: profile, name: 'Ada', role: 'member' },
+      { id: newProfileId('Jan', new Set()), name: 'Jan', role: 'admin' },
+    ] })
+    publish(file)
+    return { file, sha: 'unexpected' }
+  }
+  const store = open()
+  await store.sync()
+  expect(store.addProfile('Maja')).toEqual({})
+  expect(await store.sync()).toBe(false)
+  expect(publish).not.toHaveBeenCalled()
+  expect(store.getState().outbox.has('profiles.json')).toBe(true)
+})
+
+it('keeps the failed draft editable and retries it on disk', async () => {
+  const { open } = setup('quota')
+  await open().sync()
+  const store = open(false)
+  await store.sync()
+  const page = render(createElement(RecipePage, { recipe, store }))
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  try {
+    const field = page.getByLabelText('Moja notatka') as HTMLTextAreaElement
+    fireEvent.change(field, { target: { value: 'Keep me' } })
+    fireEvent.blur(field)
+    await page.findByText('Nie zapisano notatki.')
+    expect(field.value).toBe('Keep me')
+    const before = open(false)
+    await before.sync()
+    expect(before.getState().outbox.size).toBe(0)
+    await act(async () => { fireEvent.click(page.getByRole('button', { name: 'Spróbuj ponownie' })) })
+    await page.findByText('Zapisano na urządzeniu, wyślę po połączeniu')
+    const after = open(false)
+    await after.sync()
+    expect(userFor(after.getState(), recipe.id).note).toBe('Keep me')
+  } finally {
+    put.mockRestore()
+    page.unmount()
+  }
+})
+
+it('isolates malformed JSON and mismatched records on fresh and cached reads', async () => {
+  const { source, open } = setup('invalid-records', {
+    'recipes/r1.json': '{',
+    'recipes/r2.json': fixture,
+    'recipes/r3.json': JSON.stringify({ ...recipe, id: 'r3', schema: 2 }),
+    [path]: JSON.stringify({ id: recipe.id, note: 'incomplete' }),
+  })
+  for (const store of [open(), open(false)]) {
+    await store.sync()
+    expect(store.getState().catalogue?.recipes).toEqual([recipe])
+    expect(store.getState().catalogue?.invalid.size).toBe(4)
+    expect(await store.edit(recipe.id, { favorite: true })).toBe(false)
+    expect(store.getState().outbox.size).toBe(0)
+  }
+  expect(source.write).not.toHaveBeenCalled()
+})
+
+it('migrates the previous queue once and keeps unchanged recipes stable after sync', async () => {
+  const { source, open } = setup('legacy-queue')
+  const store = open()
+  const data = { ...userFor(store.getState(), recipe.id), note: 'legacy', updatedAt: new Date().toISOString() }
+  await set('legacy-queue', { outbox: new Map<string, Write>([[path, { kind: 'user', data }]]) }, database)
+  expect(await store.sync()).toBe(true)
+  expect(source.write).toHaveBeenCalledWith(path, data, undefined)
+  const first = store.getState().catalogue?.recipes[0]
+  expect(first).toEqual(recipe)
+  await store.sync()
+  expect(store.getState().catalogue?.recipes[0]).toBe(first)
+  await open().sync()
+  expect(source.write).toHaveBeenCalledOnce()
+})

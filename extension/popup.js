@@ -1,4 +1,4 @@
-import { createGitHub } from "./github.js"
+import { createGitHub, hasSteps, noSteps } from "./github.js"
 import { syncCategories } from "./categories.js"
 import { recipeCategoryLookup } from "./cookidoo-tab.js"
 import { defaults, normalizeSettings, readSettings } from "./settings.js"
@@ -118,7 +118,7 @@ export function runPopup(root) {
         const { parsed, appUrl, client, tabId, route } = capture
         const setStep = step => show({ type: "saving", step })
         setStep(parsed.imageUrl ? "image" : "recipe")
-        const { withoutPhoto } = await client.saveRecipe(parsed, setStep)
+        const { withoutPhoto } = await client.saveRecipe(parsed, setStep, capture.exists)
         setStep("categories")
         let categoriesPending = false
         try {
@@ -158,6 +158,7 @@ export function runPopup(root) {
         target: { tabId: tab.id }, files: ["parse.js"]
       })
       if (!parsed?.recipe) throw new Error(parsed?.error ?? "Odśwież stronę Cookidoo i spróbuj ponownie.")
+      if (!hasSteps(parsed.recipe)) throw new Error(noSteps)
       const client = createGitHub(config)
       const exists = Boolean(await client.getFile("recipes/" + parsed.recipe.id + ".json"))
       show({ type: "ready", parsed, exists, appUrl: config.appUrl, client, tabId: tab.id, route })

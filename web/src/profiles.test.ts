@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import type { ProfileChange } from '../../shared/recipe'
-import { activeProfiles, applyProfileChanges, assertRetains, isListId, listTitle, newProfileId, parseProfiles,
+import { activeProfiles, applyProfileChanges, assertRetains, isListId, listTitle, newProfileId, parseProfiles, replayProfiles,
   profileName, requireProfiles } from './profiles'
 
 const file = requireProfiles('{"schema":1,"profiles":[{"id":"ala","name":"Ala","role":"admin"},{"id":"olek","name":"Olek","role":"member"}]}')
@@ -96,11 +96,23 @@ it('odrzuca utratę osoby, zmianę roli, zmianę zestawu administratorów i ukry
   expect(() => assertRetains(file, applyProfileChanges(file, [{ kind: 'archive', id: member.id, archived: true }]))).not.toThrow()
 })
 
-it('tworzy identyfikatory ASCII i omija identyfikatory zajęte przez drzewo', () => {
-  expect(newProfileId('Łucja', new Set())).toBe('lucja')
-  expect(newProfileId('Zoë Ann', new Set())).toBe('zoe-ann')
-  expect(newProfileId('🫐', new Set())).toBe('osoba')
-  expect(newProfileId('Łucja', new Set(['lucja']))).toBe('lucja-2')
+it('gives profiles independent IDs even when two devices normalize names identically', () => {
+  const one = newProfileId('Łucja', new Set())
+  const two = newProfileId('Lucja', new Set())
+  expect(one).toMatch(/^lucja-[a-f0-9-]+$/)
+  expect(two).not.toBe(one)
+  expect(newProfileId('Zoë Ann', new Set())).toMatch(/^zoe-ann-/)
+  expect(newProfileId('🫐', new Set())).toMatch(/^osoba-/)
+})
+
+it('holds ambiguous additions already queued by older devices', () => {
+  const changes: ProfileChange[] = [
+    { kind: 'add', id: ewa, name: 'Łucja' },
+    { kind: 'add', id: ewa, name: 'Lucja' },
+    { kind: 'rename', id: ewa, name: 'Lucy' },
+  ]
+  expect(applyProfileChanges(file, changes)).toEqual(file)
+  expect(() => replayProfiles(file, changes)).toThrow('Dwie osoby')
 })
 
 it('sprawdza imię względem wszystkich osób i pozwala zmienić własną pisownię', () => {

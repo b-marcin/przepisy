@@ -1,0 +1,98 @@
+{
+  "requestUrl": "https://example.algolia.net/1/indexes/*/queries?x-algolia-api-key=test",
+  "requestBody": {
+    "requests": [
+      {
+        "indexName": "recipes-production-pl",
+        "query": "zupa",
+        "filters": "country:PL",
+        "distinct": true,
+        "queryLanguages": [
+          "pl"
+        ],
+        "ruleContexts": [
+          "fixture"
+        ],
+        "enableRules": true,
+        "ignorePlurals": true,
+        "facets": [
+          "*"
+        ],
+        "analyticsTags": [
+          "demo"
+        ],
+        "attributesToHighlight": [
+          "title"
+        ]
+      }
+    ]
+  },
+  "responseFirstResult": {
+    "hits": [
+      {
+        "id": "r1",
+        "title": "Test 1",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r2",
+        "title": "Test 2",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r3",
+        "title": "Test 3",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r4",
+        "title": "Test 4",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r5",
+        "title": "Test 5",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r6",
+        "title": "Test 6",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r7",
+        "title": "Test 7",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      },
+      {
+        "id": "r8",
+        "title": "Test 8",
+        "rating": 4.9,
+        "numberOfRatings": 1300,
+        "image": "https://{assethost}/image/upload/{transformation}/test.jpg",
+        "totalTime": 600
+      }
+    ]
+  }
+}

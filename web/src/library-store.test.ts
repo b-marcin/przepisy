@@ -6,9 +6,12 @@ import type { ProfilesFile, RecipeId } from '../../shared/recipe'
 import { deviceProfile, LibraryStore, listsFor, profilesFor, userFor, visibleProfiles, viewingProfile } from './library-store'
 import { database } from './library-cache'
 import { applyProfileChanges, assertRetains, isListId, isProfileId, listPath, profileFile, userPath } from './profiles'
-import { GitHubSource, type LibrarySource } from './source'
+import { GitHubSource, HttpError, type LibrarySource } from './source'
 
+import fixture from '../../fixtures/data/recipes/r900001.json?raw'
 const id = 'r1' as RecipeId
+const recipeRecord = { ...JSON.parse(fixture), id }
+const userRecord = { schema: 1, id, note: '', favorite: false, rating: null, cookedOn: [], updatedAt: '2026-11-20T12:00:00Z' }
 function profileId(value: string) {
   if (!isProfileId(value)) throw new Error('Invalid profile fixture id')
   return value
@@ -24,6 +27,136 @@ const otherList = listId('bbbbbbbbbb')
 const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value))
 const config: ProfilesFile = { schema: 1, profiles: [{ id: ala, name: 'Ala', role: 'admin' }, { id: olek, name: 'Olek', role: 'member' }] }
 const profileSnapshot = { 'profiles.json': 'test-config' }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(done => { resolve = done })
+  return { promise, resolve }
+}
+
+it.each([409, 422])('keeps a remote note when retrying a favourite after %i', async status => {
+  const path = userPath(ala, id)
+  const write = vi.fn<LibrarySource['write']>().mockRejectedValueOnce(new HttpError(status)).mockResolvedValue('saved')
+  const source = scopedSource({
+    snapshot: async () => ({ files: { [path]: write.mock.calls.length ? 'later-note' : 'earlier-note' } }),
+    readBlob: async sha => encode({ ...userRecord, note: sha }),
+    write, delete: async () => {},
+  })
+  const store = new LibraryStore(Promise.resolve(source), 'rebase-' + status, () => true, ala)
+  await store.sync()
+  await store.edit(id, { favorite: true })
+  expect(await store.sync()).toBe(true)
+  expect(write).toHaveBeenCalledTimes(2)
+  expect(write).toHaveBeenLastCalledWith(path, expect.objectContaining({ note: 'later-note', favorite: true }), 'later-note')
+  expect(userFor(store.getState(), id)).toMatchObject({ favorite: true, note: 'later-note' })
+})
+
+it('retains offline edits from two open tabs and only sends them once', async () => {
+  const { source } = profileRepository('two-tabs')
+  let online = true
+  const open = () => new LibraryStore(Promise.resolve(source), 'two-tabs', () => online, ala)
+  const a = open(), b = open()
+  await Promise.all([a.sync(), b.sync()])
+  online = false
+  const second = 'r2' as RecipeId
+  await Promise.all([a.edit(id, { note: 'One' }), b.edit(second, { note: 'Two' })])
+  const reopened = open()
+  await reopened.sync()
+  expect(userFor(reopened.getState(), id).note).toBe('One')
+  expect(userFor(reopened.getState(), second).note).toBe('Two')
+  online = true
+  await reopened.sync()
+  await b.sync()
+  expect(source.write.mock.calls.map(([path]) => path).sort()).toEqual([userPath(ala, id), userPath(ala, second)])
+})
+
+it('keeps new edits when another tab acknowledges an older write', async () => {
+  const { source } = profileRepository('two-tabs-ack')
+  let online = true
+  const open = () => new LibraryStore(Promise.resolve(source), 'two-tabs-ack', () => online, ala)
+  const a = open(), b = open()
+  await Promise.all([a.sync(), b.sync()])
+  const pending = deferred<string>()
+  source.write.mockImplementationOnce(() => pending.promise)
+  await a.edit(id, { note: 'One' })
+  await vi.waitFor(() => expect(source.write).toHaveBeenCalledTimes(1))
+  online = false
+  await b.edit(id, { note: 'Two' })
+  pending.resolve('two-tabs-ack:first')
+  await a.sync()
+  const reopened = open()
+  await reopened.sync()
+  expect(userFor(reopened.getState(), id).note).toBe('Two')
+})
+
+it('does not send a held write after a quick reconnect or after stopping the store', async () => {
+  const repo = profileRepository('same-store')
+  let online = true
+  const store = new LibraryStore(Promise.resolve(repo.source), 'same-store', () => online, olek)
+  await store.sync()
+  online = false
+  await store.edit(id, { note: 'Held' })
+  repo.replaceProfiles(applyProfileChanges(config, [{ kind: 'archive', id: olek, archived: true }]))
+  online = true
+  await store.sync()
+  expect(repo.source.write).not.toHaveBeenCalled()
+  expect(store.getState().outbox.size).toBe(1)
+  repo.replaceProfiles(config)
+  const next = new LibraryStore(Promise.resolve(repo.source), 'same-store', () => online, olek)
+  const snapshot = repo.source.snapshot
+  const wait = deferred<void>()
+  const spy = vi.spyOn(repo.source, 'snapshot').mockImplementationOnce(async () => { await wait.promise; return snapshot() })
+  const stop = next.watch()
+  const syncing = next.sync()
+  await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+  stop()
+  wait.resolve()
+  await syncing
+  expect(repo.source.write).not.toHaveBeenCalled()
+})
+
+it('allows a conflicting rename to be corrected without resending the independent note', async () => {
+  const repo = profileRepository('correct-rename')
+  let online = true
+  const store = new LibraryStore(Promise.resolve(repo.source), 'correct-rename', () => online, ala)
+  await store.sync()
+  online = false
+  store.renameProfile(olek, 'Jan')
+  await store.edit(id, { note: 'Independent' })
+  repo.replaceProfiles(applyProfileChanges(config, [{ kind: 'add', id: profileId('jan'), name: 'Jan' }]))
+  online = true
+  expect(await store.sync()).toBe(false)
+  expect(store.getState().profileConflict).toBeTruthy()
+  expect(repo.source.write).toHaveBeenCalledOnce()
+  expect(store.renameProfile(olek, 'Janek')).toEqual({})
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().profileConflict).toBeUndefined()
+  expect(repo.remote.profiles.find(person => person.id === olek)?.name).toBe('Janek')
+  expect(repo.source.write).toHaveBeenCalledOnce()
+})
+
+it('holds colliding profile edits without blocking independent writes', async () => {
+  const repo = profileRepository('profile-collision')
+  let online = true
+  const store = new LibraryStore(Promise.resolve(repo.source), 'profile-collision', () => online, ala)
+  await store.sync()
+  online = false
+  store.addProfile('Jan')
+  const jan = profilesFor(store.getState())!.at(-1)!.id
+  store.renameProfile(jan, 'Janek')
+  store.setProfileArchived(jan, true)
+  await store.edit(id, { note: 'Independent' })
+  const remote = { id: jan, name: 'Janusz', role: 'member' as const }
+  repo.replaceProfiles({ schema: 1, profiles: [...config.profiles, remote] })
+  online = true
+  expect(await store.sync()).toBe(false)
+  expect(repo.remote.profiles.at(-1)).toEqual(remote)
+  expect(store.getState().profileConflict).toBeTruthy()
+  expect(repo.source.write).toHaveBeenCalledOnce()
+  await store.discardProfileConflict()
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().outbox.size).toBe(0)
+})
 
 type FixtureSource = Omit<LibrarySource, 'readTexts' | 'updateProfiles'>
 const unexpectedProfileWrite = async () => { throw new Error('Unexpected profiles write') }
@@ -82,7 +215,7 @@ it('otwiera ostatnią migawkę offline i pomija pobieranie zapisanych blobów pr
   let connected = true
   const source = {
     snapshot: vi.fn(async () => ({ files: { 'recipes/r1.json': 'immutable-recipe' } })),
-    readBlob: vi.fn(async () => new TextEncoder().encode(JSON.stringify({ id, title: 'Żurek', image: null }))),
+    readBlob: vi.fn(async () => new TextEncoder().encode(JSON.stringify({ ...recipeRecord, title: 'Żurek' }))),
     delete: vi.fn<LibrarySource['delete']>().mockResolvedValue(undefined),
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('unused'),
   } satisfies FixtureSource
@@ -103,7 +236,7 @@ it('caches shared categories offline and replaces them when the snapshot SHA cha
   const bread = 'VrkNavCategory-RPF-014'
   const files = { 'recipes/r1.json': 'category-test-recipe', 'categories.json': 'category-test-soup' }
   const blobs = new Map([
-    ['category-test-recipe', encode({ id, title: 'Przepis', image: null })],
+    ['category-test-recipe', encode({ ...recipeRecord, title: 'Przepis' })],
     ['category-test-soup', encode({ schema: 1, recipes: { [id]: [soup] } })],
     ['category-test-bread', encode({ schema: 1, recipes: { [id]: [bread] } })],
     ['category-test-invalid', new TextEncoder().encode('{ "schema": 1,')],
@@ -157,7 +290,7 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
     write: vi.fn<LibrarySource['write']>().mockResolvedValue('saved'),
   } satisfies FixtureSource
   const store = new LibraryStore(Promise.resolve(scopedSource(source)), 'inflight-edit', () => true, ala)
-  const editing = new Promise<void>((resolve) => {
+  const editing = new Promise<boolean>((resolve) => {
     const unsubscribe = store.subscribe(() => {
       if (store.getState().status.kind === 'synced') {
         unsubscribe()
@@ -174,7 +307,7 @@ it('ponawia synchronizację po edycji rozpoczętej już po opróżnieniu outboxa
   expect(writes).toBe(1)
   expect(await store.sync()).toBe(true)
   expect(userFor(store.getState(), id).note).toBe('w trakcie')
-  expect(source.snapshot).toHaveBeenCalledTimes(1)
+  expect(source.snapshot).toHaveBeenCalledTimes(2)
   expect(store.getState().status.kind).toBe('synced')
   expect(source.write).toHaveBeenCalledExactlyOnceWith(userPath(ala, id), expect.objectContaining({
     note: 'w trakcie', favorite: true,
@@ -238,7 +371,7 @@ it('loads requested photos only, deduplicates SHA, cancels queued work and publi
   const source = {
     snapshot: async () => ({ files: snapshot }),
     readTexts: async (keys: string[]) => new Map(keys.map((sha) => [
-      sha, JSON.stringify({ image: images[Number(sha.split(':')[1])] }),
+      sha, JSON.stringify({ ...recipeRecord, id: 'r' + sha.split(':')[1], image: images[Number(sha.split(':')[1])] }),
     ])),
     readBlob: vi.fn(async (_sha: string) => {
       await new Promise<void>((resolve) => { pending.push(resolve) })
@@ -284,7 +417,7 @@ it('retains the cached catalogue and outbox on a REST 403 and retries after rese
   const until = (Math.floor(now / 1000) + 60) * 1000
   const texts = {
     b0: { oid: 'rate-config', text: JSON.stringify(config) },
-    b1: { oid: 'rate-recipe', text: JSON.stringify({ id, title: 'Cached recipe' }) },
+    b1: { oid: 'rate-recipe', text: JSON.stringify({ ...recipeRecord, title: 'Cached recipe' }) },
   }
   const fetch = vi.fn()
     .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"rate-tree"' } }))
@@ -350,11 +483,12 @@ it('reserves the REST budget for writes and resumes queued photos after reset', 
       { path: 'profiles.json', type: 'blob', sha: 'budget-config' },
       { path: 'recipes/r1.json', type: 'blob', sha: 'budget-recipe' },
       { path: image.path, type: 'blob', sha: 'budget-photo' },
-    ] }, { headers: { 'x-ratelimit-remaining': '299', 'x-ratelimit-reset': String(until / 1000) } }))
+    ] }, { headers: { etag: '"budget"', 'x-ratelimit-remaining': '299', 'x-ratelimit-reset': String(until / 1000) } }))
     .mockResolvedValueOnce(Response.json({ data: { repository: {
       b0: { oid: 'budget-config', text: JSON.stringify(config) },
-      b1: { oid: 'budget-recipe', text: JSON.stringify({ id, image }) },
+      b1: { oid: 'budget-recipe', text: JSON.stringify({ ...recipeRecord, image }) },
     } } }, { headers: { 'x-ratelimit-remaining': '4999', 'x-ratelimit-reset': String(until / 1000 + 5) } }))
+    .mockResolvedValueOnce(new Response(null, { status: 304 }))
     .mockResolvedValueOnce(Response.json({ content: { sha: 'budget-write' } }))
     .mockResolvedValueOnce(Response.json({ content: 'AQ==' }))
   vi.stubGlobal('fetch', fetch)
@@ -366,14 +500,16 @@ it('reserves the REST budget for writes and resumes queued photos after reset', 
   try {
     expect(await store.sync()).toBe(true)
     await store.edit(id, { favorite: true })
+    await store.sync()
     expect(store.getState().outbox.size).toBe(0)
-    expect(fetch.mock.calls[2][1].method).toBe('PUT')
+    expect(fetch.mock.calls[2][1].headers.get('if-none-match')).toBe('"budget"')
+    expect(fetch.mock.calls[3][1].method).toBe('PUT')
     expect(store.getState().catalogue?.images[image.path]).toBeUndefined()
     await vi.advanceTimersByTimeAsync(until + 2999 - now)
-    expect(fetch).toHaveBeenCalledTimes(3)
-    await vi.advanceTimersByTimeAsync(1)
     expect(fetch).toHaveBeenCalledTimes(4)
-    expect(fetch.mock.calls[3][0]).toMatch(/\/git\/blobs\/budget-photo$/)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(fetch).toHaveBeenCalledTimes(5)
+    expect(fetch.mock.calls[4][0]).toMatch(/\/git\/blobs\/budget-photo$/)
     expect(store.getState().status.kind).toBe('synced')
   } finally {
     cancel()
@@ -397,12 +533,12 @@ it('reuses a restored tree on 304 when switching from a member to an admin', asy
       b0: { oid: 'switch-config', text: JSON.stringify(config) },
     } } }))
     .mockResolvedValueOnce(Response.json({ data: { repository: {
-      b0: { oid: 'switch-olek', text: JSON.stringify({ id, note: 'Member' }) },
+      b0: { oid: 'switch-olek', text: JSON.stringify({ ...userRecord, note: 'Member' }) },
     } } }))
     .mockResolvedValueOnce(new Response(null, { status: 304 }))
     .mockResolvedValueOnce(Response.json({ tree }, { headers: { etag: '"switch"' } }))
     .mockResolvedValueOnce(Response.json({ data: { repository: {
-      b0: { oid: 'switch-ala', text: JSON.stringify({ id, note: 'Admin' }) },
+      b0: { oid: 'switch-ala', text: JSON.stringify({ ...userRecord, note: 'Admin' }) },
     } } }))
   vi.stubGlobal('fetch', fetch)
   const source = () => Promise.resolve(new GitHubSource('token', 'owner', 'repo'))
@@ -449,7 +585,7 @@ it('fetches 250 uncached recipes in three queries with at most two in flight', a
     if (hold) await new Promise<void>((resolve) => { pending.push(resolve) })
     active -= 1
     return Response.json({ data: { repository: Object.fromEntries(entries.map(([, alias, oid]) => [
-      alias, { oid, text: JSON.stringify({ title: oid }) },
+      alias, { oid, text: JSON.stringify({ ...recipeRecord, id: 'r' + oid.split('-').at(-1), title: oid }) },
     ])) } })
   })
   vi.stubGlobal('fetch', fetch)
@@ -483,8 +619,8 @@ const list = (id: typeof ownList | typeof otherList, title: string) => ({
 })
 function profileSource(prefix = 'sha:') {
   const files = {
-    [userPath(ala, id)]: { schema: 1, id, note: 'Dane administratora', favorite: true },
-    [userPath(olek, id)]: { schema: 1, id, note: 'Dane użytkownika', favorite: false },
+    [userPath(ala, id)]: { ...userRecord, note: 'Dane administratora', favorite: true },
+    [userPath(olek, id)]: { ...userRecord, note: 'Dane użytkownika', favorite: false },
     [listPath(ala, ownList)]: list(ownList, 'Lista administratora'),
     [listPath(olek, otherList)]: list(otherList, 'Lista użytkownika'),
   }
@@ -511,7 +647,7 @@ function profileRepository(namespace: string) {
     } }),
     readTexts: async (shas: string[]) => {
       const blobs = new Map<string, unknown>([
-        [sha(), remote], [namespace + ':user', { id, note: 'Dane użytkownika' }],
+        [sha(), remote], [namespace + ':user', { ...userRecord, note: 'Dane użytkownika' }],
         [namespace + ':list', list(otherList, 'Lista użytkownika')],
       ])
       return new Map(shas.map((key) => [key, JSON.stringify(blobs.get(key) ?? null)]))
@@ -569,7 +705,8 @@ it('dodaje osobę bez dziedziczenia plików, zmienia imię, ukrywa i przywraca',
   expect(store.setProfileArchived(ala, true)).toHaveProperty('error')
   expect(store.addProfile('  Ewa  ')).toEqual({})
   expect(await store.sync()).toBe(true)
-  const ewa = profileId('ewa-2')
+  const ewa = repo.remote.profiles.at(-1)!.id
+  expect(ewa).not.toBe('ewa')
   const added = { id: ewa, name: 'Ewa', role: 'member' }
   expect(repo.remote.profiles).toEqual([...config.profiles, added])
   expect(store.renameProfile(ewa, 'Elżbieta')).toEqual({})
@@ -631,8 +768,8 @@ it('wznawia zmiany administratora z outboxa offline i zachowuje niewidzianą oso
   const store = open()
   expect(await store.sync()).toBe(true)
   online = false
-  const jan = profileId('jan')
   expect(store.addProfile('Jan')).toEqual({})
+  const jan = profilesFor(store.getState())!.at(-1)!.id
   expect(store.renameProfile(jan, 'Janek')).toEqual({})
   const added = { id: jan, name: 'Janek', role: 'member' }
   await vi.waitFor(async () => {
@@ -646,7 +783,8 @@ it('wznawia zmiany administratora z outboxa offline i zachowuje niewidzianą oso
   repo.replaceProfiles({ schema: 1, profiles: [...config.profiles, unseen] })
   store.view(olek)
   online = true
-  expect(await store.sync()).toBe(true)
+  expect(await store.sync()).toBe(false)
+  expect(store.getState().status.kind).toBe('pending')
   expect(store.getState().outbox.size).toBe(1)
   expect(repo.source.updateProfiles).not.toHaveBeenCalled()
   store.view(null)
@@ -673,7 +811,7 @@ it('zachowuje zmiany dopisane podczas zapisu profili i wysyła je dalej', async 
   })
   expect(store.addProfile('Jan')).toEqual({})
   await vi.waitFor(() => expect(repo.source.updateProfiles).toHaveBeenCalledTimes(1))
-  const jan = profileId('jan')
+  const jan = profilesFor(store.getState())!.at(-1)!.id
   expect(store.renameProfile(jan, 'Janek')).toEqual({})
   release()
   expect(await store.sync()).toBe(true)
@@ -711,7 +849,8 @@ it('wstrzymuje dane ukrytego profilu i wysyła oczekujące zmiany po przywrócen
   repo.replaceProfiles(applyProfileChanges(config, [{ kind: 'archive', id: olek, archived: true }]))
   online = true
   const archived = open()
-  expect(await archived.sync()).toBe(true)
+  expect(await archived.sync()).toBe(false)
+  expect(archived.getState().status.kind).toBe('pending')
   expect(archived.getState().deviceId).toBe(olek)
   expect(deviceProfile(archived.getState())).toBeUndefined()
   expect(archived.getState().catalogue?.snapshot[userPath(olek, id)]).toBeUndefined()
@@ -740,7 +879,7 @@ it('trwale kolejkuje usunięcie listy offline i przekazuje aktualny SHA przy syn
   await store.setListRecipe(ala, ownList, id, true)
   await store.deleteList(ala, ownList)
   expect(listsFor(store.getState())).toEqual([])
-  expect([...store.getState().outbox]).toEqual([[path, { kind: 'delete' }]])
+  expect([...store.getState().outbox]).toEqual([[path, { kind: 'delete', sha: 'sha:' + path }]])
   const reopened = open()
   await reopened.sync()
   expect(listsFor(reopened.getState())).toEqual([])
@@ -786,7 +925,7 @@ it('blokuje każdą edycję w podglądzie i chroni cudze listy również we wła
   await store.edit(id, { favorite: true })
   await store.edit(id, { rating: 4 })
   await store.edit(id, { note: 'Zmiana' })
-  await store.edit(id, { cookedOn: ['2026-11-20'] })
+  await store.recordCooking(id, '2026-11-20')
   for (const [profile, listId] of [[ala, ownList], [olek, otherList]] as const) {
     expect(await store.saveList(profile, { title: 'Nowa', recipeIds: [id] })).toHaveProperty('error')
     expect(await store.saveList(profile, { id: listId, title: 'Zmiana' })).toHaveProperty('error')
@@ -803,6 +942,7 @@ it('blokuje każdą edycję w podglądzie i chroni cudze listy również we wła
   await blockPendingEdit
   expect(userFor(store.getState(), id).note).toBe('Dane administratora')
   await store.edit(id, { note: 'Mój zapis' })
+  await store.sync()
   expect(source.write).toHaveBeenCalledExactlyOnceWith(userPath(ala, id), expect.objectContaining({ note: 'Mój zapis' }), 'sha:' + userPath(ala, id))
 })
 
@@ -833,7 +973,7 @@ it('selects existing photo slots before and after loading the blob', async () =>
   const image = { path: 'images/selector.webp', mime: 'image/webp', width: 1, height: 1 }
   const source = scopedSource({
     snapshot: async () => ({ files: { 'recipes/r1.json': 'selector-recipe', [image.path]: 'selector-photo' } }),
-    readBlob: async (sha) => sha === 'selector-recipe' ? encode({ id, image }) : new Uint8Array([1]),
+    readBlob: async (sha) => sha === 'selector-recipe' ? encode({ ...recipeRecord, image }) : new Uint8Array([1]),
     write: async () => 'unused',
     delete: async () => {},
   })

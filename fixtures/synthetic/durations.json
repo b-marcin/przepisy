@@ -1,0 +1,11 @@
+[
+  { "text": "1/2 min", "seconds": 30 },
+  { "text": "1 1/4 h", "seconds": 4500 },
+  { "text": "1/4–1/2 h", "seconds": 1800 },
+  { "text": "1,5 min", "seconds": 90 },
+  { "text": "6 min/70°C/obr. 1", "seconds": 360 },
+  { "text": "1 h 5 min", "seconds": 3900 },
+  { "text": "2/0 min", "seconds": null },
+  { "text": "0 min", "seconds": null },
+  { "text": "180°C", "seconds": null }
+]

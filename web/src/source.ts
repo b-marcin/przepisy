@@ -1,12 +1,10 @@
-import type { ProfileChange, ProfilesFile, RecipeList, UserData } from '../../shared/recipe'
+import type { ProfilesFile, RecipeList, UserData } from '../../shared/recipe'
 import { categoriesFile } from './categories'
 import { mapLimited } from './map-limited'
 import { assertRetains, invalidProfiles, profileFile, record, requireProfiles } from './profiles'
 
 export type Snapshot = Record<string, string>
 export type TreeSnapshot = { files: Snapshot; etag?: string }
-export type Write = { kind: 'user'; data: UserData } | { kind: 'list'; data: RecipeList } | { kind: 'delete' } |
-  { kind: 'profiles'; changes: ProfileChange[] }
 
 export interface LibrarySource {
   snapshot(previous?: TreeSnapshot): Promise<TreeSnapshot>
@@ -15,7 +13,7 @@ export interface LibrarySource {
   readBlob(sha: string): Promise<Uint8Array<ArrayBuffer>>
   write(path: string, data: UserData | RecipeList, prevSha?: string): Promise<string>
   updateProfiles(apply: (current: ProfilesFile) => ProfilesFile): Promise<{ sha: string; file: ProfilesFile }>
-  delete(path: string, prevSha?: string): Promise<void>
+  delete(path: string, prevSha: string): Promise<void>
 }
 
 export class RateLimitError extends Error {
@@ -175,16 +173,6 @@ export class GitHubSource implements LibrarySource {
     return texts
   }
 
-  private async currentSha(path: string) {
-    try {
-      const result: { sha: string } = await (await this.rest(path)).json()
-      return result.sha
-    } catch (error) {
-      if (error instanceof HttpError && error.status === 404) return undefined
-      throw error
-    }
-  }
-
   private async putContent(url: string, message: string, content: string, sha?: string) {
     const result: { content: { sha: string } } = await (await this.rest(url, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
@@ -194,15 +182,7 @@ export class GitHubSource implements LibrarySource {
   }
 
   async write(path: string, data: UserData | RecipeList, prevSha?: string) {
-    const url = '/contents/' + path
-    const content = base64Json(data)
-    const save = (sha?: string) => this.putContent(url, 'Zapisz ' + path, content, sha)
-    try {
-      return await save(prevSha)
-    } catch (error) {
-      if (!(error instanceof HttpError) || ![409, 422].includes(error.status)) throw error
-      return save(await this.currentSha(url))
-    }
+    return this.putContent('/contents/' + path, 'Zapisz ' + path, base64Json(data), prevSha)
   }
 
   private async readProfiles() {
@@ -250,20 +230,10 @@ export class GitHubSource implements LibrarySource {
     }
   }
 
-  async delete(path: string, prevSha?: string) {
-    const url = '/contents/' + path
-    const remove = async (sha?: string) => {
-      if (!sha) return
-      await this.rest(url, {
-        method: 'DELETE', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message: 'Usuń ' + path, sha }),
-      })
-    }
-    try {
-      await remove(prevSha ?? await this.currentSha(url))
-    } catch (error) {
-      if (!(error instanceof HttpError) || ![404, 409, 422].includes(error.status)) throw error
-      await remove(await this.currentSha(url))
-    }
+  async delete(path: string, prevSha: string) {
+    await this.rest('/contents/' + path, {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: 'Usuń ' + path, sha: prevSha }),
+    })
   }
 }

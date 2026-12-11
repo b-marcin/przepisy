@@ -6,13 +6,13 @@ import { parseHTML } from "linkedom"
 import parser from "../parse.js"
 
 const { parseCookidoo, parseSetting, recipeLocation, searchLocation } = parser
-const fixture = name => readFileSync(new URL("../../fixtures/cookidoo/" + name, import.meta.url), "utf8")
+const fixture = name => readFileSync(new URL("../../fixtures/synthetic/" + name, import.meta.url), "utf8")
 const html = fixture("r111569.html")
 const expected = JSON.parse(fixture("r111569.expected.json"))
 const url = expected.recipe.source.url
 const fixtureDocument = () => parseHTML(html).document
 
-test("the logged-in Cookidoo fixture matches the recipe contract exactly", () => {
+test("the synthetic Cookidoo fixture matches the recipe contract exactly", () => {
   const actual = parseCookidoo(fixtureDocument(), url + "?tracking=1#ingredients-section")
   const timestamp = actual.recipe.source.capturedAt
   assert.equal(new Date(timestamp).toISOString(), timestamp)
@@ -61,6 +61,10 @@ test("detached HTML resolves image URLs and only accepts HTTPS ingredient icons 
   assert.deepEqual(recipe.ingredientGroups.flatMap(group => group.items).slice(0, sources.length).map(item => item.icon),
     ["https://assets.tmecosys.com/image/ingredient", null, null, null, null])
 })
+
+for (const { text, seconds } of JSON.parse(fixture("durations.json"))) {
+  test("shared timer case: " + text, () => assert.equal(parseSetting(text).durationSec, seconds))
+}
 
 const settings = [
   ["PL", "6 min/70°C/obr. 1", 360, "70°C", "1"],

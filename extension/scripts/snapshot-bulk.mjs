@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url"
 import { chromium } from "../../web/node_modules/playwright/index.mjs"
 import { render } from "../bulk.js"
 
-const fixture = JSON.parse(readFileSync(new URL("../../fixtures/cookidoo/algolia-search.json", import.meta.url), "utf8"))
+const fixture = JSON.parse(readFileSync(new URL("../../fixtures/synthetic/algolia-search.json", import.meta.url), "utf8"))
 const hits = fixture.responseFirstResult.hits
 const time = 12_000
 const appUrl = "https://example.com/przepisy/"

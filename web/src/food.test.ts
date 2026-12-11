@@ -1,4 +1,5 @@
 ﻿import { describe, expect, it } from 'vitest'
+import durations from '../../fixtures/synthetic/durations.json'
 import type { Recipe, RecipeId, Step } from '../../shared/recipe'
 import { detectDurations, difficultyLevel, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
 
@@ -61,6 +62,10 @@ describe('ocena Cookidoo', () => {
 })
 
 describe('gotowanie', () => {
+  it.each(durations)('shared timer case: $text', ({ text, seconds }) => {
+    expect(detectDurations(text).map(timer => timer.seconds)).toEqual(seconds === null ? [] : [seconds])
+  })
+
   it.each([
     ['Wstawić do lodówki na 30 min.', [1800]],
     ['Piec 9-10 min (180°C), ostudzić przez 30 sek.', [600, 30]],

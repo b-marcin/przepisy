@@ -22,7 +22,8 @@ test('biblioteka przywraca kartę, wyszukiwanie, filtry i sortowanie', async ({ 
   await bulkLibrary(page, { withList: true })
   await page.goto('./')
   const cards = page.getByRole('list', { name: 'Przepisy', exact: true }).getByRole('link')
-  await expect(cards).toHaveCount(300)
+  // The initial fixture includes 300 recipes and 150 separate user records.
+  await expect(cards).toHaveCount(300, { timeout: 15_000 })
   await page.getByRole('link', { name: 'Przepisy', exact: true }).click()
   await expect(page).toHaveURL(/#\/$/)
   const search = page.getByRole('searchbox', { name: 'Szukaj przepisów' })

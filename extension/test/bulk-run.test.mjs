@@ -5,6 +5,8 @@ import { CookidooSessionError } from "../bulk-search.js"
 
 const hits = Array.from({ length: 12 }, (_, i) => ({ id: "r" + (i + 1), title: "Przepis " + (i + 1) }))
 
+const publishedImages = batch => new Map(batch.map(({ recipe, photo }) => [recipe.id, photo]))
+
 function scenario(overrides = {}) {
   const flushes = []
   const fetches = []
@@ -22,12 +24,26 @@ function scenario(overrides = {}) {
       stepGroups: html === "steps" ? [{ steps: [{ segments: ["step"] }] }] : []
     }, imageUrl: "https://assets.tmecosys.com/photo" }),
     fetchPhoto: async () => ({ extension: "webp" }),
-    github: { flushBatch: async captures => { flushes.push(captures.map(capture => capture.recipe.id)) } },
+    github: { flushBatch: async captures => { flushes.push(captures.map(capture => capture.recipe.id)); return publishedImages(captures) } },
     library: { ids: new Set(), images: new Map() },
     ...overrides
   }
   return { deps, flushes, fetches, waits, advance: ms => { time += ms } }
 }
+
+test("a create-only batch counts only recipes published after rechecking the branch", async () => {
+  const { deps } = scenario({
+    overwrite: false,
+    github: { flushBatch: async (captures, options) => {
+      assert.deepEqual(captures.map(({ recipe }) => recipe.id), ["r1", "r2"])
+      assert.equal(options.overwrite, false)
+      return publishedImages(captures.slice(1))
+    } },
+  })
+  const { rows, fatal } = await runCapture(hits.slice(0, 2), deps)
+  assert.equal(fatal, null)
+  assert.deepEqual(rows.map(row => row.status), ["skipped", "saved"])
+})
 
 test("stop finishes the current recipe, commits it, then skips the remaining work", async () => {
   let stop = false
@@ -63,6 +79,16 @@ test("recipe authorization errors and redirects abort immediately", async () => 
     assert.deepEqual(rows.map(row => row.status), ["failed", "skipped"])
     assert.deepEqual(flushes, [])
   }
+})
+
+test("a retained photo counts as saved even if the new download failed", async () => {
+  const { deps } = scenario({
+    overwrite: true,
+    fetchPhoto: async () => { throw Error("Pobieranie nie powiodło się") },
+    github: { flushBatch: async () => new Map([["r1", { path: "images/r1.jpg" }]]) },
+  })
+  const { rows } = await runCapture(hits.slice(0, 1), deps)
+  assert.equal(rows[0].status, "saved")
 })
 
 test("photo failure saves a no-photo recipe and flags it only after commit", async () => {
@@ -119,7 +145,7 @@ test("the time limit commits an aged batch while the next recipe is still downlo
       }
       return { status: 200, finalUrl: url, html: "steps" }
     },
-    github: { flushBatch: async batch => published(batch.map(item => item.recipe.id)) }
+    github: { flushBatch: async batch => { const ids = batch.map(item => item.recipe.id); await published(ids); return publishedImages(batch) } }
   })
   const running = runCapture(hits.slice(0, 2), deps)
   assert.deepEqual(await firstBatch, ["r1"])

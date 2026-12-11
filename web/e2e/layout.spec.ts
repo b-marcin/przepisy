@@ -35,7 +35,8 @@ test('wyszukiwanie i sortowanie przy 300 przepisach', async ({ page }) => {
 
   await page.goto('./#/')
   const cards = page.getByRole('list', { name: 'Przepisy', exact: true }).getByRole('listitem')
-  await expect(cards).toHaveCount(300)
+  // Cold setup routes hundreds of individual blobs before search timing starts.
+  await expect(cards).toHaveCount(300, { timeout: 15_000 })
   await expect(cards.first()).toContainText('Przepis 300')
   await expect(cards.last().locator('img')).toHaveAttribute('loading', 'lazy')
   const startSearch = performance.now()

@@ -1,0 +1,114 @@
+{
+  "imageUrl": "https://assets.tmecosys.com/test.jpg",
+  "recipe": {
+    "schema": 1,
+    "id": "r111569",
+    "source": {
+      "site": "cookidoo",
+      "url": "https://cookidoo.pl/recipes/recipe/pl/r111569",
+      "capturedAt": "2026-11-25T12:00:00.000Z"
+    },
+    "lang": "pl",
+    "title": "Testowa sałatka",
+    "image": null,
+    "rating": {
+      "value": 4.6,
+      "count": "2.8K"
+    },
+    "times": {
+      "prepMin": 10,
+      "totalMin": 20
+    },
+    "servings": {
+      "amount": 2,
+      "unit": "porcje"
+    },
+    "difficulty": "łatwy",
+    "devices": [
+      "TM6"
+    ],
+    "appliances": [],
+    "utensils": [
+      "miska"
+    ],
+    "ingredientGroups": [
+      {
+        "title": null,
+        "items": [
+          {
+            "text": "jabłko",
+            "note": null,
+            "icon": "https://assets.tmecosys.com/icon/0"
+          },
+          {
+            "text": "gruszka",
+            "note": null,
+            "icon": "https://assets.tmecosys.com/icon/1"
+          },
+          {
+            "text": "banan",
+            "note": null,
+            "icon": "https://assets.tmecosys.com/icon/2"
+          },
+          {
+            "text": "melon",
+            "note": null,
+            "icon": "https://assets.tmecosys.com/icon/3"
+          },
+          {
+            "text": "kiwi",
+            "note": null,
+            "icon": "https://assets.tmecosys.com/icon/4"
+          }
+        ]
+      }
+    ],
+    "stepGroups": [
+      {
+        "title": null,
+        "steps": [
+          {
+            "segments": [
+              {
+                "kind": "text",
+                "text": "Wymieszaj "
+              },
+              {
+                "kind": "tm",
+                "setting": {
+                  "raw": "3 s/obr. 2",
+                  "durationSec": 3,
+                  "temperature": null,
+                  "speed": "2",
+                  "reverse": false,
+                  "mode": null,
+                  "glyphs": []
+                }
+              },
+              {
+                "kind": "text",
+                "text": "."
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "tips": [
+      "Podaj w misce."
+    ],
+    "nutrition": {
+      "per": "Porcja",
+      "items": [
+        {
+          "name": "Białko",
+          "value": "2 g"
+        }
+      ]
+    },
+    "tags": [
+      "Owoce"
+    ],
+    "country": "Polska"
+  }
+}

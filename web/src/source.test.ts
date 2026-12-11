@@ -48,30 +48,14 @@ describe('GitHubSource', () => {
     expect(fetch.mock.calls[0][0]).toBe(root + '/git/blobs/abc')
   })
 
-  it.each([409, 422])('po konflikcie %i odczytuje SHA i ponawia zapis UTF-8 raz', async (status) => {
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(response({}, status))
-      .mockResolvedValueOnce(response({ sha: 'latest' }))
-      .mockResolvedValueOnce(response({ content: { sha: 'saved' } }))
+  it.each([409, 422])('surfaces %i so the store can reapply the edit to fresh data', async (status) => {
+    const fetch = vi.fn().mockResolvedValue(response({}, status))
     vi.stubGlobal('fetch', fetch)
-    expect(await source.write('profiles/ala/user/r1.json', data, 'old')).toBe('saved')
-    const calls = fetch.mock.calls.map(([url, init]) => [url, init.method ?? 'GET'])
-    expect(calls).toEqual(['PUT', 'GET', 'PUT'].map((method) => [root + '/contents/profiles/ala/user/r1.json', method]))
-    const first = JSON.parse(fetch.mock.calls[0][1].body)
-    const last = JSON.parse(fetch.mock.calls[2][1].body)
-    expect(first.sha).toBe('old')
-    expect(last.sha).toBe('latest')
-    expect(JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(last.content), (character) => character.charCodeAt(0))))).toEqual(data)
-  })
-
-  it('tworzy plik, gdy zniknął między zapisem a ponownym odczytem', async () => {
-    const fetch = vi.fn()
-      .mockResolvedValueOnce(response({}, 409))
-      .mockResolvedValueOnce(response({}, 404))
-      .mockResolvedValueOnce(response({ content: { sha: 'new' } }))
-    vi.stubGlobal('fetch', fetch)
-    expect(await source.write('profiles/ala/user/r1.json', data, 'old')).toBe('new')
-    expect(JSON.parse(fetch.mock.calls[2][1].body)).not.toHaveProperty('sha')
+    await expect(source.write('profiles/ala/user/r1.json', data, 'old')).rejects.toMatchObject({ status })
+    expect(fetch).toHaveBeenCalledOnce()
+    const body = JSON.parse(fetch.mock.calls[0][1].body)
+    expect(body.sha).toBe('old')
+    expect(JSON.parse(decodeBase64(body.content))).toEqual(data)
   })
 })
 
@@ -156,27 +140,14 @@ describe('updateProfiles', () => {
   })
 })
 
-it('usuwa plik przez Contents API i ponawia próbę z aktualnym SHA', async () => {
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(response({}, 409))
-    .mockResolvedValueOnce(response({ sha: 'latest' }))
-    .mockResolvedValueOnce(response({}))
+it.each([404, 409, 422])('reports delete failure %i without targeting another version', async status => {
+  const fetch = vi.fn().mockResolvedValue(response({}, status))
   vi.stubGlobal('fetch', fetch)
   const path = 'profiles/ala/lists/aaaaaaaaaa.json'
-  await source.delete(path, 'old')
-  const calls = fetch.mock.calls.map(([url, init]) => [url, init.method ?? 'GET', init.body && JSON.parse(init.body).sha])
-  expect(calls).toEqual([
-    [root + '/contents/' + path, 'DELETE', 'old'],
-    [root + '/contents/' + path, 'GET', undefined],
-    [root + '/contents/' + path, 'DELETE', 'latest'],
-  ])
-})
-
-it('traktuje brak pliku jako udane usunięcie', async () => {
-  const fetch = vi.fn().mockResolvedValue(response({}, 404))
-  vi.stubGlobal('fetch', fetch)
-  await source.delete('profiles/ala/lists/aaaaaaaaaa.json')
-  expect(fetch).toHaveBeenCalledTimes(1)
+  await expect(source.delete(path, 'old')).rejects.toMatchObject({ status })
+  expect(fetch).toHaveBeenCalledOnce()
+  const [url, init] = fetch.mock.calls[0]
+  expect([url, init.method, JSON.parse(init.body).sha]).toEqual([root + '/contents/' + path, 'DELETE', 'old'])
 })
 
 it('uses the supplied tree and ETag on a 304', async () => {

@@ -90,10 +90,16 @@ export function RecipeLists({ recipe, store }: { recipe: Recipe; store: LibraryS
   </div>
 }
 
+const recipeIndexes = new WeakMap<Recipe[], Map<RecipeId, Recipe>>()
+
 function recipesFor(state: State, profile: ProfileId, ids?: RecipeId[]) {
   const recipes = state.catalogue?.recipes ?? []
   if (!ids) return recipes.filter(({ id }) => userFor(state, id, profile).favorite)
-  const byId = new Map(recipes.map((recipe) => [recipe.id, recipe]))
+  let byId = recipeIndexes.get(recipes)
+  if (!byId) {
+    byId = new Map(recipes.map((recipe) => [recipe.id, recipe]))
+    recipeIndexes.set(recipes, byId)
+  }
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
 
@@ -186,7 +192,7 @@ export function ListPage({ store, profileId, id }: { store: LibraryStore; profil
             <RenameList title={title} save={(value) => store.saveList(profileId, { id: list.id, title: value })} />
             <Confirmation trigger={<><Trash2 size={17} aria-hidden="true" /> Usuń listę</>}
               title="Usunąć listę?" description={'Lista „' + title + '” zostanie usunięta. Przepisy pozostaną w bibliotece.'}
-              action="Usuń listę" onConfirm={() => { void store.deleteList(profileId, list.id); location.hash = listsHref }} />
+              action="Usuń listę" onConfirm={() => { void store.deleteList(profileId, list.id).then(saved => { if (saved) location.hash = listsHref }) }} />
           </div>}
         </div>
         {recipes.length ? <ul className="library-grid" aria-label="Przepisy na liście">

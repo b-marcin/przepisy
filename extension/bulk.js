@@ -23,6 +23,7 @@ export function runPage(root) {
   let revision = 0
   let debounce
   let stopping = false
+  let overwrite = false
   let queue
   let categories
 
@@ -202,7 +203,7 @@ export function runPage(root) {
     }, 1000)
     try {
       const result = await runCapture(hits, {
-        ...source, library, github, sleep, stopping: () => stopping,
+        ...source, library, github, overwrite, sleep, stopping: () => stopping,
         fetchPhoto: url => fetchPhoto(url, AbortSignal.timeout(30_000)),
         fetchRecipeHtml: url => inTab("recipe", [url]),
         parse: (html, url) => globalThis.Cookidoo.parseCookidoo(new DOMParser().parseFromString(html, "text/html"), url),
@@ -241,7 +242,12 @@ export function runPage(root) {
       case "reload": void connect(true); break
       case "connect": void connect(); break
       case "options": void chrome.runtime.openOptionsPage(); break
-      case "save": if (!categories?.busy && state.pending?.length) void capture(state.pending); break
+      case "save":
+        if (!categories?.busy && state.pending?.length) {
+          overwrite = state.overwrite
+          void capture(state.pending)
+        }
+        break
       case "categories": void backfillCategories(); break
       case "retry": void capture(state.rows.filter(row => row.status === "failed" || (state.type === "error" && row.status === "skipped"))); break
       case "stop":

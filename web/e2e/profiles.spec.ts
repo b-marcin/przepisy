@@ -122,11 +122,13 @@ test('administrator dodaje, zmienia imię, ukrywa i przywraca osobę', async ({ 
     expect(write.profiles.slice(0, original.profiles.length)).toEqual(original.profiles)
     expect(write.profiles).toHaveLength(original.profiles.length + 1)
   }
+  const id = profileWrites[0].profiles.at(-1)!.id
+  expect(id).toMatch(/^lucja-[a-f0-9-]+$/)
   expect(profileWrites.map((write) => write.profiles.at(-1))).toEqual([
-    { id: 'lucja', name: 'Łucja', role: 'member' },
-    { id: 'lucja', name: 'Łucja Anna', role: 'member' },
-    { id: 'lucja', name: 'Łucja Anna', role: 'member', archived: true },
-    { id: 'lucja', name: 'Łucja Anna', role: 'member' },
+    { id, name: 'Łucja', role: 'member' },
+    { id, name: 'Łucja Anna', role: 'member' },
+    { id, name: 'Łucja Anna', role: 'member', archived: true },
+    { id, name: 'Łucja Anna', role: 'member' },
   ])
 })
 
