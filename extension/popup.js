@@ -35,15 +35,18 @@ function preview({ recipe, imageUrl }, exists) {
   const countLabel = quantity(ingredients, { one: "składnik", few: "składniki", other: "składników" }) +
     " · " + quantity(steps, { one: "krok", few: "kroki", other: "kroków" })
   const servings = recipe.servings
-  const details = [formatTime(recipe.times.totalMin), servings && polishNumber.format(servings.amount) + " " + servings.unit]
-    .filter(Boolean).join(" · ")
-  const image = imageUrl ? '<img src="' + escape(imageUrl) + '" alt="" referrerpolicy="no-referrer">' : ""
+  const time = formatTime(recipe.times.totalMin)
+  const details = [
+    time && '<span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M10 5.5V10l3 2"/></svg>' + escape(time) + '</span>',
+    servings && '<span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="6" r="3"/><path d="M2.5 17v-1a5.5 5.5 0 0 1 11 0v1M13 3.5a3 3 0 0 1 0 5.5m2 2.5a5 5 0 0 1 2.5 4.5v1"/></svg>' +
+      escape(polishNumber.format(servings.amount) + " " + servings.unit) + '</span>'
+  ].filter(Boolean).join("")
+  const image = imageUrl ? '<img class="recipe-photo" src="' + escape(imageUrl) + '" alt="" referrerpolicy="no-referrer">' : ""
 
-  return '<article class="recipe-card"><div class="recipe-photo" aria-hidden="true"><span>' +
-    escape(Array.from(recipe.title)[0].toUpperCase()) +
-    '</span>' + image + '</div><div class="recipe-copy"><h1 class="recipe-title" lang="' + escape(recipe.lang) +
-    '">' + escape(recipe.title) + '</h1><div class="recipe-facts">' +
-    (details ? '<p>' + escape(details) + '</p>' : '') + '<p>' + countLabel + '</p></div></div></article>' +
+  return '<article class="recipe-card">' + image + '<div class="recipe-copy"><h1 class="recipe-title" lang="' + escape(recipe.lang) +
+    '">' + escape(recipe.title) + '</h1>' +
+    (details ? '<div class="recipe-facts">' + details + '</div>' : '') +
+    '<p class="recipe-counts">' + countLabel + '</p></div></article>' +
     '<div class="ready-actions"><p class="library-status' + (exists ? ' in-library' : '') + '">' +
     (exists ? "Już w bibliotece" : "Jeszcze poza biblioteką") + '</p>' +
     button("save", exists ? "Zaktualizuj" : "Zapisz w przepisach") + '</div>'
@@ -175,7 +178,7 @@ export function runPopup(root) {
     if (action) void transition(action)
   })
   root.addEventListener("error", event => {
-    if (event.target.matches(".recipe-photo img")) event.target.remove()
+    if (event.target.matches("img.recipe-photo")) event.target.remove()
   }, true)
   void transition("start")
 }

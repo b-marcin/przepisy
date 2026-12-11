@@ -43,17 +43,17 @@ button, input { font: inherit; }
 
 .masthead {
   display: flex;
-  min-height: 60px;
+  min-height: 54px;
   align-items: center;
   gap: 10px;
-  padding: 12px 20px;
+  padding: 12px 16px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   font-size: 15px;
   font-weight: 650;
 }
 
-.masthead img { display: block; }
+.masthead img { display: block; width: 24px; height: 24px; }
 .popup main { padding: 16px; }
 
 .button {
@@ -89,24 +89,28 @@ button, input { font: inherit; }
 
 .recipe-card { box-shadow: 0 1px 2px rgb(0 0 0 / .05); }
 
-.recipe-photo {
-  position: relative;
-  display: grid;
-  min-height: 166px;
-  place-items: center;
-  overflow: hidden;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 44px;
-  font-weight: 500;
+.recipe-photo { display: block; width: 100%; height: 136px; object-fit: cover; }
+.recipe-copy { padding: 16px; }
+.recipe-title { font: 600 23px/1.18 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
+.recipe-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 14px;
+  font-variant-numeric: tabular-nums;
 }
-
-.recipe-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-.recipe-copy { padding: 17px 16px 15px; }
-.recipe-title { font: 600 25px/1.16 Fraunces, Georgia, serif; overflow-wrap: anywhere; }
-.recipe-facts { display: grid; gap: 3px; margin-top: 9px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.recipe-facts p + p { font-size: 13px; }
-.ready-actions { display: grid; gap: 10px; margin-top: 12px; }
+.recipe-facts span { display: flex; align-items: center; gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+.recipe-facts svg { width: 17px; height: 17px; flex: none; stroke: var(--accent); fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.recipe-counts { margin-top: 7px; color: var(--muted); font-size: 13px; }
+.ready-actions {
+  position: sticky;
+  bottom: 0;
+  display: grid;
+  gap: 10px;
+  padding-block: 12px 16px;
+  margin-bottom: -16px;
+  background: var(--page);
+}
 .library-status { display: flex; align-items: center; gap: 7px; padding-inline: 3px; color: var(--muted); font-size: 12px; }
 .library-status::before { content: ""; width: 7px; height: 7px; border: 1px solid currentColor; border-radius: 50%; }
 .in-library::before { background: var(--accent); border-color: var(--accent); }
@@ -132,7 +136,7 @@ progress { width: 100%; height: 8px; margin-top: 8px; accent-color: var(--accent
 .progress-label { margin-top: 12px; padding-inline: 3px; color: var(--muted); font-size: 13px; }
 .skeleton { padding: 0 0 16px; border: 1px solid var(--border); border-radius: 16px; overflow: hidden; background: var(--surface); }
 .skeleton div { border-radius: 4px; background: var(--soft); }
-.skeleton div:first-child { height: 166px; border-radius: 0; }
+.skeleton div:first-child { height: 136px; border-radius: 0; }
 .skeleton div:nth-child(2) { width: 58%; height: 24px; margin: 17px 16px 9px; }
 .skeleton div:last-child { width: 38%; height: 13px; margin-inline: 16px; }
 
