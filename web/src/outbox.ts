@@ -130,6 +130,16 @@ export class Outbox {
 
   revision(path: string) { return this.committed.get(path)?.at(-1)?.revision }
 
+  // Each prefix is a version that the sender could have submitted before the next edit.
+  *listRevisions(path: string) {
+    let combined: Write | undefined
+    for (const { revision, write } of this.committed.get(path) ?? []) {
+      if (write.kind !== 'list') return
+      combined = combined ? combine(combined, write) : write
+      if (combined.kind === 'list') yield { revision, write: combined }
+    }
+  }
+
   acknowledge(path: string, revision: string) {
     return this.run(() => this.change(queue => {
       const entries = queue.get(path) ?? []

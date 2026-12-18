@@ -4,12 +4,17 @@ var Cookidoo = (() => {
   const glyphRegistry = { e001: { mode: "dough" } }
   const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
   const number = "\\d+(?:[.,]\\d+)?"
-  const quantity = "(?:(?:\\d+\\s+)?\\d+\\s*/\\s*\\d+|" + number + ")"
+  const quantity = "(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|" + number + ")"
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
   const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
+  const timeUnit = alternatives(Object.keys(units))
+  const rangeEnd = "(?:\\s*[-–—]\\s*(" + quantity + "))?"
+  // In 1h30–2h the minutes are implicit. In 1h20–30 min the range owns the unit.
+  const compactHours = new RegExp("(\\d+)h([0-5]\\d)(?![\\p{L}\\d])(?!" + rangeEnd + "\\s*(?:min|sek|sec|s\\b))", "giu")
+  const compactUnits = new RegExp("(" + timeUnit + ")(?=" + quantity + rangeEnd + "\\s*(?:" + timeUnit + ")(?!\\p{L}))", "giu")
   const durationPattern = new RegExp(
-    "(?<![\\d.,])(" + quantity + ")(?:\\s*[-–—]\\s*(" + quantity + "))?\\s*(" +
-    alternatives(Object.keys(units)) + ")(?![\\p{L}\\d])", "giu"
+    "(?<![\\d.,])(" + quantity + ")" + rangeEnd + "\\s*(" +
+    timeUnit + ")(?![\\p{L}\\d])", "giu"
   )
   const speedPattern = new RegExp(
     "\\b(?:" + alternatives(speedWords) + ")\\s*(" + number + ")(?:\\s*[-–—]\\s*(" + number + "))?", "iu"
@@ -32,7 +37,7 @@ var Cookidoo = (() => {
   function recipeLocation(input) {
     const url = cookidooUrl(input)
     const match = url?.pathname.match(/^\/recipes\/recipe\/([a-z]+(?:[-_][a-z]+)*)\/(r\d+)\/?$/i)
-    return match ? { lang: match[1], id: match[2], canonical: url.origin + match[0].replace(/\/$/, "") } : null
+    return match ? { lang: match[1], id: match[2].toLowerCase(), canonical: url.origin + match[0].replace(/\/$/, "") } : null
   }
 
   function searchLocation(input) {
@@ -43,16 +48,19 @@ var Cookidoo = (() => {
   }
 
   function durationAmount(value) {
-    const fraction = /^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/.exec(value)
+    value = value.replace(/[¼½¾⅐-⅞]/u, glyph => " " + glyph.normalize("NFKC")).trim()
+    const fraction = /^(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)$/.exec(value)
     if (!fraction) return decimal(value)
     const [, whole = "0", numerator, denominator] = fraction
     return Number(whole) + Number(numerator) / Number(denominator)
   }
 
   function durationSeconds(value) {
-    const matches = Array.from(value.matchAll(durationPattern))
-    const seconds = matches.reduce((total, [, start, end, unit]) =>
-      total + Math.max(durationAmount(start), durationAmount(end ?? start)) * units[unit.toLowerCase()], 0)
+    const expanded = value.replace(compactHours, "$1h $2min").replace(compactUnits, "$1 ")
+    const bounds = expanded.split(/(?<=[\p{L}.])\s*[-–—]\s*/u)
+    const seconds = Math.max(...bounds.map(bound =>
+      Array.from(bound.matchAll(durationPattern)).reduce((total, [, start, end, unit]) =>
+        total + Math.max(durationAmount(start), durationAmount(end ?? start)) * units[unit.toLowerCase()], 0)))
     return Number.isFinite(seconds) && seconds > 0 ? seconds : null
   }
 
@@ -116,7 +124,7 @@ var Cookidoo = (() => {
     }
     function visit(node) {
       if (node.nodeType === 3) buffer += node.textContent
-      else if (node.localName === "nobr") {
+      else if (node.localName === "nobr" && clean(node.textContent)) {
         flush()
         segments.push({ kind: "tm", setting: parseSetting(node.textContent) })
       } else if (node.localName === "br") buffer += " "
@@ -127,7 +135,8 @@ var Cookidoo = (() => {
     if (segments[0]?.kind === "text") segments[0].text = segments[0].text.trimStart()
     const last = segments.at(-1)
     if (last?.kind === "text") last.text = last.text.trimEnd()
-    return { segments: segments.filter(segment => segment.kind === "tm" || segment.text) }
+    const content = segments.filter(segment => segment.kind === "tm" || segment.text)
+    return content.length ? { segments: content } : null
   }
 
   function parseCookidoo(doc, url) {

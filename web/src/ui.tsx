@@ -6,7 +6,7 @@ import { ArrowLeft, BookOpen, Check, ChevronDown, Eye, Settings2, Star } from 'l
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Profile, Recipe } from '../../shared/recipe'
 import { ratingLabel, reviewCount, reviewLabel } from './food'
-import { deviceProfile, recipePhoto, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { recipePhoto, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
 import { libraryHref, listsHref, settingsHref } from './router'
 
 export function cn(...inputs: ClassValue[]) {
@@ -33,7 +33,8 @@ export function PreviewBanner({ store, onReturn, owner }: { store: LibraryStore;
 
 function ProfileHeader({ store, onSwitch }: { store: LibraryStore; onSwitch: () => void }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
-  const own = deviceProfile(state)
+  const profiles = visibleProfiles(state)
+  const own = profiles.find(person => person.id === state.deviceId)
   const active = viewingProfile(state)
   if (!own || !active) return null
   const identity = <><Avatar name={active.name} /><span className="profile-name">{active.name}</span></>
@@ -46,7 +47,7 @@ function ProfileHeader({ store, onSwitch }: { store: LibraryStore; onSwitch: () 
           <Avatar name={own.name} /><span className="profile-menu-name">{own.name}<small className="muted">Twój profil</small></span>
           {active.id === own.id && <Check size={17} aria-hidden="true" />}
         </Menu.Item>
-        {visibleProfiles(state).filter(({ id }) => id !== own.id).map((profile) =>
+        {profiles.filter(({ id }) => id !== own.id).map((profile) =>
           <Menu.Item className="menu-item" key={profile.id} onClick={() => { if (active.id !== profile.id) onSwitch(); store.view(profile.id) }}>
             <Avatar name={profile.name} /><span className="profile-menu-name">Podgląd: {profile.name}</span>
             {active.id === profile.id && <Check size={17} aria-hidden="true" />}

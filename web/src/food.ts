@@ -79,27 +79,40 @@ export function durationLabel(seconds: number) {
 }
 
 const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|h|min(?:ut[ayę]?|utes?|s)?\\.?|sek(?:und[ayę]?)?\\.?|sec(?:onds?|s)?\\.?|s'
-const amountPattern = '(?:(?:\\d+\\s+)?\\d+\\s*/\\s*\\d+|\\d+(?:[.,]\\d+)?)'
-const quantity = amountPattern + '(?:\\s*[–—-]\\s*' + amountPattern + ')?'
-const part = '(' + quantity + ')\\s*(' + unitPattern + ')(?![\\p{L}\\d])'
-const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(?:' + part + ')(?:\\s+(?:' + part + '))*', 'giu')
+const amountPattern = '(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|\\d+(?:[.,]\\d+)?)'
+const rangeEnd = '(?:\\s*[–—-]\\s*' + amountPattern + ')?'
+const quantity = amountPattern + rangeEnd
+// Prefer explicit units in "1h20–30 min", but treat "1h30–2h" as two whole durations.
+const compactHours = '\\d+h[0-5]\\d(?![\\p{L}\\d])(?!' + rangeEnd + '\\s*(?:min|sek|sec|s\\b))'
+const part = quantity + '\\s*(?:' + unitPattern + ')(?!\\p{L})'
+const duration = '(?:' + compactHours + '|' + part + '(?:\\s*' + part + ')*(?!\\d))'
+const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(' + duration + ')(?:\\s*[–—-]\\s*(' + duration + '))?', 'giu')
+const partPattern = new RegExp('(' + quantity + ')\\s*(' + unitPattern + ')(?!\\p{L})', 'giu')
 
 function durationAmount(value: string) {
-  const text = value.trim()
-  const fraction = /^(?:(\d+)\s+)?(\d+)\s*\/\s*(\d+)$/.exec(text)
+  const text = value.replace(/[¼½¾⅐-⅞]/u, glyph => ' ' + glyph.normalize('NFKC')).trim()
+  const fraction = /^(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)$/.exec(text)
   if (!fraction) return Number(text.replace(',', '.'))
   const [, whole = '0', numerator, denominator] = fraction
   return Number(whole) + Number(numerator) / Number(denominator)
+}
+
+function boundSeconds(bound: string) {
+  const clock = /^(\d+)h([0-5]\d)$/i.exec(bound)
+  if (clock) return Number(clock[1]) * 3600 + Number(clock[2]) * 60
+  let seconds = 0
+  for (const [, amount, unit] of bound.matchAll(partPattern)) {
+    const factor = /^(g|h|std)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
+    seconds += Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
+  }
+  return seconds
 }
 
 export function detectDurations(text: string) {
   return Array.from(text.matchAll(durationPattern), (match) => ({
     text: match[0].replace(/\.$/, ''),
     index: match.index,
-    seconds: Array.from(match[0].matchAll(new RegExp(part, 'giu')), ([, amount, unit]) => {
-      const factor = /^(g|h|std)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
-      return Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
-    }).reduce((sum, seconds) => sum + seconds, 0),
+    seconds: Math.max(boundSeconds(match[1]), match[2] ? boundSeconds(match[2]) : 0),
   })).filter(({ seconds }) => Number.isFinite(seconds) && seconds > 0)
 }
 

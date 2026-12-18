@@ -165,12 +165,16 @@ export function parseList(value: unknown): RecipeList | null {
   return { schema: 1, id: value.id, title: value.title, recipeIds: value.recipeIds, createdAt: value.createdAt, updatedAt: value.updatedAt }
 }
 
+export function listWithTitle(title: string, lists: readonly RecipeList[], except?: ListId) {
+  const folded = title.toLocaleLowerCase('pl')
+  return lists.find(list => list.id !== except && list.title.toLocaleLowerCase('pl') === folded)
+}
+
 export function listTitle(input: string, lists: readonly RecipeList[], except?: ListId) {
   const title = input.trim()
   if (!title) return { error: 'Wpisz nazwę listy.' }
   if (title.length > 40) return { error: 'Nazwa może mieć najwyżej 40 znaków.' }
-  const folded = title.toLocaleLowerCase('pl')
-  if (lists.some((list) => list.id !== except && list.title.toLocaleLowerCase('pl') === folded)) {
+  if (listWithTitle(title, lists, except)) {
     return { error: 'Taka nazwa już istnieje' }
   }
   return { title }

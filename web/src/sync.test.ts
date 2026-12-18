@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto'
 import { expect, it, vi } from 'vitest'
 import type { ListId, ProfilesFile, RecipeId, RecipeList, UserData } from '../../shared/recipe'
-import { LibraryStore, listsFor, profilesFor, userFor } from './library-store'
+import { LibraryStore, listsFor, profilesFor, userFor, visibleProfiles } from './library-store'
 import { listPath, profileFile, requireProfiles, userPath } from './profiles'
 import { GitHubSource, HttpError, type LibrarySource } from './source'
 
@@ -54,6 +54,161 @@ function repository() {
     },
   }
 }
+
+it('keeps the library offline after retrying a failed download of the first snapshot', async () => {
+  const repo = repository(), store = repo.open()
+  vi.spyOn(repo.source, 'readTexts').mockRejectedValueOnce(new Error('Blob unavailable'))
+  expect(await store.sync()).toBe(false)
+  expect(await store.sync()).toBe(true)
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(userFor(reopened.getState(), recipe).note).toBe('Old')
+  expect(listsFor(reopened.getState())).toEqual([list])
+})
+
+it('shows remote fields alongside unsent local edits even after an offline restart', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  await store.edit(recipe, { favorite: true })
+  await store.setListRecipe(admin.id, listId, recipe, true)
+  repo.save(notePath, { ...user, note: 'New note' })
+  repo.save(lunch, { ...list, title: 'New title', recipeIds: ['r2'] })
+  repo.online = true
+  repo.source.write.mockRejectedValueOnce(new TypeError('Connection lost'))
+  expect(await store.sync()).toBe(false)
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  for (const device of [store, reopened]) {
+    expect(userFor(device.getState(), recipe)).toMatchObject({ note: 'New note', favorite: true })
+    expect(listsFor(device.getState())[0]).toMatchObject({ title: 'New title', recipeIds: ['r2', recipe] })
+  }
+})
+
+it('acknowledges an identical list after losing the create response without writing twice', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    throw new TypeError('Response lost')
+  })
+  await store.saveList(admin.id, { title: 'Picnic', recipeIds: [recipe] })
+  expect(await store.sync()).toBe(false)
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().outbox.size).toBe(0)
+  expect(repo.source.write).toHaveBeenCalledOnce()
+})
+
+it('recognizes the submitted list revision after a lost response and sends later edits after restart', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  const { id } = await store.saveList(admin.id, { title: 'Picnic' })
+  await store.setListRecipe(admin.id, id!, recipe, true)
+  const path = listPath(admin.id, id!)
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    throw new TypeError('Response lost')
+  })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  const createdSha = repo.files[path]
+  expect(repo.read(path).recipeIds).toEqual([recipe])
+  repo.online = false
+  await store.setListRecipe(admin.id, id!, 'r2' as RecipeId, true)
+  await store.saveList(admin.id, { id, title: 'Weekend' })
+  repo.online = true
+  const reopened = repo.open()
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.source.write).toHaveBeenCalledTimes(2)
+  expect(repo.source.write).toHaveBeenLastCalledWith(path, expect.objectContaining({
+    title: 'Weekend', recipeIds: [recipe, 'r2'],
+  }), createdSha)
+  expect(reopened.getState().outbox.size).toBe(0)
+  expect(reopened.getState().listConflicts.size).toBe(0)
+})
+
+it('does not replace edits from another device when retrying a list creation after a lost response', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    throw new TypeError('Response lost')
+  })
+  const created = await store.saveList(admin.id, { title: 'Picnic' })
+  expect(await store.sync()).toBe(false)
+  const path = listPath(admin.id, created.id!)
+  repo.save(path, { ...repo.read(path), recipeIds: [recipe] })
+  expect(await store.sync()).toBe(false)
+  expect(store.getState().listConflicts.has(path)).toBe(true)
+  expect(repo.read(path).recipeIds).toEqual([recipe])
+  expect(repo.source.write).toHaveBeenCalledOnce()
+  await store.deleteList(admin.id, created.id!)
+  await store.sync()
+  expect(repo.source.delete).not.toHaveBeenCalled()
+  expect(repo.read(path).recipeIds).toEqual([recipe])
+})
+
+it('holds a new list when another device used the same title and lets a rename resolve it', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  const created = await store.saveList(admin.id, { title: 'Picnic', recipeIds: [recipe] })
+  const path = listPath(admin.id, created.id!)
+  repo.save(lunch, { ...list, title: 'PICNIC' })
+  await store.edit(recipe, { note: 'Independent' })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(repo.files[path]).toBeUndefined()
+  expect(store.getState().listConflicts.has(path)).toBe(true)
+  expect(repo.read(notePath).note).toBe('Independent')
+  await store.saveList(admin.id, { id: created.id, title: 'Outdoor' })
+  expect(await store.sync()).toBe(true)
+  expect(repo.read(path)).toMatchObject({ title: 'Outdoor', recipeIds: [recipe] })
+})
+
+it('replays an offline title swap without ever publishing duplicate names', async () => {
+  const repo = repository(), store = repo.open()
+  const other = 'dinner' as ListId
+  const dinner = listPath(admin.id, other)
+  repo.save(dinner, { ...list, id: other, title: 'Dinner' })
+  await store.sync()
+  repo.online = false
+  await store.saveList(admin.id, { id: listId, title: 'Temporary' })
+  await store.saveList(admin.id, { id: other, title: 'LUNCH' })
+  await store.saveList(admin.id, { id: listId, title: 'Dinner' })
+  await store.setListRecipe(admin.id, listId, recipe, true)
+  const reused = await store.saveList(admin.id, { title: 'Temporary' })
+  const reusedPath = listPath(admin.id, reused.id!)
+  repo.save(lunch, { ...list, recipeIds: ['r2'] })
+  repo.online = true
+  const reopened = repo.open()
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.source.write.mock.calls.map(([path, data]) => [path, 'title' in data && data.title])).toEqual([
+    [lunch, 'Temporary'], [dinner, 'LUNCH'], [lunch, 'Dinner'], [reusedPath, 'Temporary'],
+  ])
+  expect(repo.read(lunch)).toMatchObject({ title: 'Dinner', recipeIds: ['r2', recipe] })
+  expect(repo.read(dinner).title).toBe('LUNCH')
+  expect(reopened.getState().outbox.size).toBe(0)
+})
+
+it('frees a title before using it on a list that was edited earlier in the queue', async () => {
+  const repo = repository(), store = repo.open()
+  const other = 'dinner' as ListId
+  const dinner = listPath(admin.id, other)
+  repo.save(dinner, { ...list, id: other, title: 'Dinner' })
+  await store.sync()
+  repo.online = false
+  await store.setListRecipe(admin.id, listId, recipe, true)
+  await store.saveList(admin.id, { id: other, title: 'Supper' })
+  await store.saveList(admin.id, { id: listId, title: 'Dinner' })
+  repo.online = true
+  expect(await store.sync()).toBe(true)
+  expect(repo.source.write.mock.calls.map(([path]) => path)).toEqual([dinner, lunch])
+  expect(repo.read(lunch)).toMatchObject({ title: 'Dinner', recipeIds: [recipe] })
+})
 
 it('does not retry a delete against a newer file after stopping', async () => {
   const repo = repository()
@@ -130,6 +285,47 @@ it('creates an offline list with its later edits, and deleting an unpublished li
   expect(repo.source.delete).not.toHaveBeenCalled()
 })
 
+it('respects pending name and archive changes when choosing a profile to preview offline', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  store.renameProfile(member.id, 'Janek')
+  expect(visibleProfiles(store.getState()).map(person => person.name)).toEqual(['Ala', 'Janek'])
+  store.setProfileArchived(member.id, true)
+  await vi.waitFor(() => expect(store.getState().saving.size).toBe(0))
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(visibleProfiles(reopened.getState())).toEqual([admin])
+  reopened.view(member.id)
+  expect(reopened.getState().previewId).toBeNull()
+  repo.online = true
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.read(profileFile).profiles[1]).toMatchObject({ name: 'Janek', archived: true })
+})
+
+it('uses distinct confirmed profile names while a rename conflicts, including after an offline restart', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  store.renameProfile(member.id, 'Maja')
+  await vi.waitFor(() => expect(store.getState().saving.size).toBe(0))
+  const confirmed = [...people.profiles, { ...member, id: 'maja', name: 'MAJA' }]
+  repo.save(profileFile, { schema: 1, profiles: confirmed })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(store.getState().profileConflict).toBeTruthy()
+  expect(visibleProfiles(store.getState())).toEqual(confirmed)
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(visibleProfiles(reopened.getState())).toEqual(confirmed)
+  reopened.renameProfile(member.id, 'Janek')
+  expect(visibleProfiles(reopened.getState()).map(person => person.name)).toEqual(['Ala', 'Janek', 'MAJA'])
+  repo.online = true
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.read(profileFile).profiles[1].name).toBe('Janek')
+})
+
 it('keeps similar names and their later changes separate across offline tabs', async () => {
   const repo = repository(), a = repo.open(), b = repo.open()
   await a.sync()
@@ -146,6 +342,28 @@ it('keeps similar names and their later changes separate across offline tabs', a
   const remote: ProfilesFile = repo.read(profileFile)
   expect(remote.profiles.map(person => person.name)).toEqual(['Ala', 'Jan', 'Anna Maria', 'Anna'])
   expect(new Set(remote.profiles.map(person => person.id)).size).toBe(4)
+})
+
+it('keeps conflicting profile changes in preview and clears the warning after another tab resolves them', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  store.addProfile('Adam')
+  await vi.waitFor(() => expect(store.getState().saving.size).toBe(0))
+  repo.save(profileFile, { schema: 1, profiles: [...people.profiles, { ...member, id: 'adam', name: 'Adam' }] })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(store.getState().profileConflict).toBeTruthy()
+  store.view(member.id)
+  await store.discardProfileConflict()
+  expect(store.getState().outbox.has(profileFile)).toBe(true)
+  const other = repo.open()
+  expect(await other.sync()).toBe(false)
+  await other.discardProfileConflict()
+  expect(await other.sync()).toBe(true)
+  store.view(null)
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().profileConflict).toBeUndefined()
 })
 
 it('refreshing a second tab inside the polling interval preserves the latest cached note', async () => {

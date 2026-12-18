@@ -128,6 +128,17 @@ test("headings group lists and inline markup preserves spaces at Thermomix chips
   }])
 })
 
+test("blank preparation rows and empty setting placeholders do not count as steps", () => {
+  const doc = fixtureDocument()
+  const section = doc.querySelector("#preparation-steps-section")
+  section.innerHTML = "<ol><li>  </li><li><nobr> &nbsp; </nobr></li></ol>"
+  assert.deepEqual(parseCookidoo(doc, url).recipe.stepGroups, [])
+  section.innerHTML = "<ol><li> </li><li>Dodaj<nobr> </nobr>mleko.</li></ol>"
+  assert.deepEqual(parseCookidoo(doc, url).recipe.stepGroups, [{
+    title: null, steps: [{ segments: [{ kind: "text", text: "Dodaj mleko." }] }]
+  }])
+})
+
 test("Cookidoo search routes accept localized markets and reject other tabs", () => {
   assert.deepEqual(searchLocation("https://www.cookidoo.com.au/search/en-AU?page=9"), {
     origin: "https://www.cookidoo.com.au", lang: "en-AU"
@@ -149,6 +160,7 @@ test("missing title and missing ingredients return specific failures", () => {
 
 test("Cookidoo recipe routes accept regional domains and reject other tabs", () => {
   assert.equal(recipeLocation("https://cookidoo.com.au/recipes/recipe/en-AU/r42/").id, "r42")
+  assert.equal(recipeLocation("https://cookidoo.de/recipes/recipe/de/R42").id, "r42")
   assert.equal(recipeLocation("https://cookidoo.de/search/de"), null)
   assert.equal(recipeLocation("https://other.example/recipes/recipe/pl/r42"), null)
   assert.equal(recipeLocation("https://cookidoo.pl.example/recipes/recipe/pl/r42"), null)

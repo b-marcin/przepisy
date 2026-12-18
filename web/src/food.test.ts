@@ -62,6 +62,20 @@ describe('ocena Cookidoo', () => {
 })
 
 describe('gotowanie', () => {
+  it('keeps the original compact range and offsets for subsequent timers', () => {
+    expect(detectDurations('Piec 1h30–2h, mieszać 1min30–45s.')).toEqual([
+      { text: '1h30–2h', index: 5, seconds: 7200 },
+      { text: '1min30–45s', index: 22, seconds: 105 },
+    ])
+  })
+
+  it('keeps the original span of a timer with units on both ends of a range', () => {
+    expect(detectDurations('Piec 45 min – 1 h. Potem mieszać 30 s.')).toEqual([
+      { text: '45 min – 1 h', index: 5, seconds: 3600 },
+      { text: '30 s', index: 33, seconds: 30 },
+    ])
+  })
+
   it.each(durations)('shared timer case: $text', ({ text, seconds }) => {
     expect(detectDurations(text).map(timer => timer.seconds)).toEqual(seconds === null ? [] : [seconds])
   })

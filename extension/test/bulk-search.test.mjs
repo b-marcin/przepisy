@@ -102,6 +102,27 @@ test("numeric search makes three requests, keeps ranking constraints, rechecks a
   assert.match(thumbnail(fixture.responseFirstResult.hits[0].image), /^https:\/\/assets\.tmecosys\.com\/image\/upload\/t_web_rdp_recipe_584x480\//)
 })
 
+test("keeps a single numeric constraint on the threshold, probe and fallback requests", async () => {
+  const filters = []
+  const responses = [{ nbHits: 0, hits: [] }, { nbHits: 0, hits: [] }, { nbHits: 1, hits: [hit(1)] }]
+  await searchRecipes({ ...request, numericFilters: "totalTime<=1800" }, thresholds, {
+    baseline: 1, post: async planned => {
+      filters.push(planned.numericFilters)
+      return responses.shift()
+    }
+  })
+  assert.deepEqual(filters, [
+    ["totalTime<=1800", "rating>=4.6", "numberOfRatings>=1000"],
+    ["totalTime<=1800", "numberOfRatings>=0"], ["totalTime<=1800"]
+  ])
+})
+
+test("uses web library IDs for deduplication and rejects non-string IDs", async () => {
+  const hits = [{ ...hit(1), id: "R1" }, hit(1), { ...hit(2), id: ["r2"] }]
+  const result = await searchRecipes(request, thresholds, { post: async () => ({ nbHits: hits.length, hits }) })
+  assert.deepEqual(result.hits, [hit(1)])
+})
+
 test("empty numeric search probes, then falls back and reports the scan limit", async () => {
   const page = Array.from({ length: 1000 }, (_, i) => hit(i, 5, i === 0 ? 2000 : 50))
   const responses = [{ nbHits: 0, hits: [] }, { nbHits: 0, hits: [] }, { nbHits: 18670, hits: page }, { limited: true }]

@@ -7,7 +7,7 @@ import type { Profile, ProfileId } from '../../shared/recipe'
 import type { Connection } from './device'
 import { InviteDialog } from './invite-dialog'
 import { InvitePasteForm } from './invite-page'
-import { canEdit, canManageProfiles, deviceProfile, profilesFor, type LibraryStore } from './library-store'
+import { canEdit, canManageProfiles, deviceProfile, profilesFor, visibleProfiles, type LibraryStore } from './library-store'
 import { openInvite } from './router'
 import { activeProfiles, profileFile } from './profiles'
 import { GitHubSource } from './source'
@@ -132,8 +132,8 @@ function ProfilePicker({ store, connection, onProfile }: {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const [unlockedStore, setUnlockedStore] = useState<LibraryStore | null>(null)
   const unlocked = unlockedStore === store
-  const own = deviceProfile(state)
-  const profiles = state.catalogue?.profiles
+  const profiles = deviceProfile(state)?.role === 'admin' ? visibleProfiles(state) : state.catalogue?.profiles
+  const own = profiles?.find(person => person.id === state.deviceId && !person.archived)
   if (!state.catalogue && state.status.kind === 'authError') return null
   if (profiles && state.deviceId && !unlocked) return <section className="settings-panel">
     <h2>Profil urządzenia</h2>
@@ -171,7 +171,8 @@ function PeopleSettings({ store, connection }: { store: LibraryStore; connection
   const [archiveError, setArchiveError] = useState<string>()
   const profiles = profilesFor(state)
   if (!profiles || !canManageProfiles(state)) return null
-  const syncedActiveIds = new Set(activeProfiles(state.catalogue?.profiles ?? []).map(({ id }) => id))
+  const selectable = new Map(visibleProfiles(state).map(person => [person.id, person]))
+  const people = activeProfiles(profiles).map(person => selectable.get(person.id) ?? person)
   const hidden = profiles.filter(({ archived }) => archived)
   const pending = state.outbox.get(profileFile)?.kind === 'profiles'
 
@@ -192,10 +193,10 @@ function PeopleSettings({ store, connection }: { store: LibraryStore; connection
         onConfirm={() => void store.discardProfileConflict()} />
     </div>}
     <ul className="people-list">
-      {activeProfiles(profiles).map((profile) => <li className="person-row" key={profile.id}>
+      {people.map((profile) => <li className="person-row" key={profile.id}>
         <div className="person-identity"><ProfileIdentity profile={profile} /></div>
         <div className="person-actions">
-          {connection && profile.role === 'member' && syncedActiveIds.has(profile.id) && <InviteDialog profile={profile} connection={connection} />}
+          {connection && profile.role === 'member' && selectable.has(profile.id) && <InviteDialog profile={profile} connection={connection} />}
           <RenamePerson profile={profile} save={(name) => store.renameProfile(profile.id, name)} />
           {profile.role === 'member' && <Confirmation trigger="Ukryj" title={`Ukryć ${profile.name}?`}
             description={`${profile.name} zniknie z wyboru profilu. Ulubione, oceny i listy zostają zapisane i wrócą po przywróceniu.`}

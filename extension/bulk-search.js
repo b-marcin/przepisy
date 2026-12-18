@@ -27,7 +27,8 @@ export function thumbnail(template) {
 export function planSearch(request, offset, size, filters = []) {
   const base = { ...request }
   for (const field of omitted) delete base[field]
-  const original = Array.isArray(base.numericFilters) ? base.numericFilters : []
+  const original = Array.isArray(base.numericFilters) ? base.numericFilters :
+    typeof base.numericFilters === "string" && base.numericFilters.trim() ? [base.numericFilters] : []
   return {
     ...base, offset, length: size, clickAnalytics: false, analytics: false,
     attributesToRetrieve: ["id", "title", "rating", "numberOfRatings", "image", "totalTime"],
@@ -68,10 +69,11 @@ export async function searchRecipes(request, { rating, reviews }, { post, baseli
   let incomplete = false
   for (let offset = 0, current = first; current; offset += length) {
     for (const hit of current.hits) {
-      if (!/^r\d+$/i.test(hit?.id) || typeof hit.title !== "string" ||
+      if (typeof hit?.id !== "string" || !/^r\d+$/i.test(hit.id) || typeof hit.title !== "string" ||
           !Number.isFinite(hit.rating) || !Number.isFinite(hit.numberOfRatings) ||
-          hit.rating < rating || hit.numberOfRatings < reviews || matches.has(hit.id)) continue
-      matches.set(hit.id, hit)
+          hit.rating < rating || hit.numberOfRatings < reviews) continue
+      const id = hit.id.toLowerCase()
+      if (!matches.has(id)) matches.set(id, id === hit.id ? hit : { ...hit, id })
     }
     scanned += current.hits.length
     if (offset + length >= first.nbHits) break
