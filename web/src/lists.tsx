@@ -4,6 +4,7 @@ import { ArrowLeft, Bookmark, Check, Heart, ListPlus, Pencil, Plus, Trash2, X } 
 import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { ListId, Profile, ProfileId, Recipe, RecipeId } from '../../shared/recipe'
 import { recipeCount } from './food'
+import { ShoppingList } from './shopping-list'
 import { RecipeCard } from './library'
 import { canEdit, deviceProfile, listsFor, recipePhoto, userFor, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
 import { favoriteListId } from './profiles'
@@ -188,6 +189,8 @@ export function ListPage({ store, profileId, id }: { store: LibraryStore; profil
       {title ? <>
         <div className="list-detail-heading library-heading">
           <div><h1>{title}</h1><p className="muted tabular-nums">{recipeCount(recipes.length)}{!editable && owner ? ' · ' + owner.name : ''}</p></div>
+          {editable && recipes.length > 0 && <ShoppingList title={title} recipes={recipes}
+            missing={(list?.recipeIds.length ?? recipes.length) - recipes.length} />}
           {editable && list && <div className="list-actions">
             <RenameList title={title} save={(value) => store.saveList(profileId, { id: list.id, title: value })} />
             <Confirmation trigger={<><Trash2 size={17} aria-hidden="true" /> Usuń listę</>}

@@ -2,7 +2,9 @@ import { Checkbox } from '@base-ui/react/checkbox'
 import { Check, Clock3, Gauge, RotateCcw, SlidersHorizontal, Thermometer, Wheat, Zap, type LucideIcon } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import type { Recipe, Step, TmSetting } from '../../shared/recipe'
+import { CopyList } from './copy-list'
 import { detectDurations, durationLabel, matchesIngredient } from './food'
+import { ingredientText } from './shopping'
 import { cn } from './ui'
 
 export function readLocal<T>(key: string, fallback: T): T {
@@ -34,16 +36,28 @@ function IngredientPicture({ icon }: { icon?: string | null }) {
   </span>
 }
 
+function remainingIngredients(recipe: Recipe, checked: Set<string>) {
+  const groups = recipe.ingredientGroups.flatMap(({ title, items }, group) => {
+    const lines = items.flatMap(({ text, note }, index) =>
+      checked.has(group + ':' + index) ? [] : ['• ' + ingredientText({ text, note })])
+    return lines.length ? [[title, ...lines].filter(Boolean).join('\n')] : []
+  })
+  return groups.length ? [recipe.title, ...groups].join('\n\n') : ''
+}
+
 export function Ingredients({ recipe, checklist, step }: {
   recipe: Recipe; checklist: ReturnType<typeof useChecklist>; step?: Step
 }) {
+  const checkedIds = new Set(checklist.checked)
+  const remaining = remainingIngredients(recipe, checkedIds)
   const count = recipe.ingredientGroups.reduce((sum, { items }) => sum + items.length, 0)
   const hasPictures = recipe.ingredientGroups.some(({ items }) => items.some(({ icon }) => Boolean(icon)))
   const selected = recipe.ingredientGroups.reduce((sum, { items }, group) =>
-    sum + items.filter((_, index) => checklist.checked.includes(group + ':' + index)).length, 0)
+    sum + items.filter((_, index) => checkedIds.has(group + ':' + index)).length, 0)
   return <>
     <div className="ingredients-meter">
       <span className="tabular-nums" aria-label={selected + ' z ' + count + ' składników'}>{selected}/{count}</span>
+      <CopyList kind="recipe" text={remaining} />
       <button className="button quiet" onClick={checklist.reset} disabled={!selected}><RotateCcw size={15} aria-hidden="true" /> Wyczyść</button>
     </div>
     {recipe.ingredientGroups.map(({ title, items }, group) => <div key={group} className="ingredient-group">
@@ -51,7 +65,7 @@ export function Ingredients({ recipe, checklist, step }: {
       <ul lang={recipe.lang}>
         {items.map((ingredient, index) => {
           const id = group + ':' + index
-          const checked = checklist.checked.includes(id)
+          const checked = checkedIds.has(id)
           const highlighted = step && matchesIngredient(ingredient, step)
           const label = 'ingredient-' + id
           return <li key={id} className={cn('ingredient', checked && 'is-checked', highlighted && 'is-highlighted')}>

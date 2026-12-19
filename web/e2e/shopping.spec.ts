@@ -1,0 +1,86 @@
+import { expect, test } from '@playwright/test'
+import { adminDevice } from './profiles-support'
+
+test('zakupy z listy łączą ilości i kopiują tylko pozostałe produkty', async ({ page }) => {
+  await page.route(/^https?:/, route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+  await adminDevice(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => {
+      if (document.body.dataset.copied) throw Error('Clipboard unavailable')
+      document.body.dataset.copied = value
+    } } })
+  })
+  await page.goto('./#/listy/ala/aaaaaaaaaa')
+  const launch = page.getByRole('button', { name: 'Lista zakupów' })
+  await launch.click()
+  const sheet = page.getByRole('dialog', { name: 'Lista zakupów' })
+  const items = sheet.getByRole('list', { name: 'Produkty' }).getByRole('checkbox')
+  await expect(items).toHaveCount(18)
+  await expect(sheet.getByText('Pominięto niedostępne przepisy (1).')).toBeVisible()
+  await items.first().click()
+  await sheet.getByRole('button', { name: 'Kopiuj pozostałe' }).click()
+  await expect(sheet.getByRole('status')).toContainText('Skopiowano')
+  const copy = await page.locator('body').getAttribute('data-copied')
+  expect(copy).toContain('Na święta')
+  expect(copy).not.toContain('150 g miodu')
+  expect(copy).toContain('450 g wody')
+  await sheet.locator('summary').click()
+  await sheet.getByRole('list', { name: 'Wybór przepisów' }).getByRole('checkbox', { name: /chleb żytni/ }).click()
+  await expect(items).toHaveCount(12)
+  await expect(items.first()).toBeChecked()
+  await sheet.getByRole('button', { name: 'Kopiuj pozostałe' }).click()
+  const fallback = sheet.getByRole('textbox', { name: 'Lista do skopiowania' })
+  await expect(fallback).toBeVisible()
+  expect(await fallback.inputValue()).not.toContain('450 g wody')
+  await sheet.getByRole('button', { name: 'Odznacz wszystkie przepisy' }).click()
+  await expect(items).toHaveCount(0)
+  await expect(sheet.getByRole('button', { name: 'Kopiuj pozostałe' })).toBeDisabled()
+  await sheet.getByRole('button', { name: 'Wybierz wszystkie przepisy' }).click()
+  await expect(items).toHaveCount(18)
+  await page.keyboard.press('Escape')
+  await launch.click()
+  await expect(items.first()).toBeChecked()
+  await expect(sheet).toBeVisible()
+  expect(await sheet.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.includes('ingredients:')))).toBe(false)
+})
+
+test('zakup sumy masła wraca z tymi samymi przepisami i znika, gdy suma się zmienia', async ({ page }) => {
+  await page.route(/^https?:/, route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort())
+  const butter: Record<string, string> = { r111569: '200 g masło', r900002: '50 g masło' }
+  await page.route('**/__fixtures/blob/**', async route => {
+    const response = await route.fetch()
+    const body = await response.body()
+    let recipe: { id?: string; ingredientGroups?: { items: unknown[] }[] } | undefined
+    try { recipe = JSON.parse(body.toString('utf8')) } catch { /* images */ }
+    const line = recipe?.id && butter[recipe.id]
+    if (!line || !recipe?.ingredientGroups) return route.fulfill({ response })
+    recipe.ingredientGroups[0]!.items.push({ text: line, note: null, icon: null })
+    return route.fulfill({ response, body: JSON.stringify(recipe) })
+  })
+  await adminDevice(page)
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (value: string) => { document.body.dataset.copied = value } } })
+  })
+  await page.goto('./#/listy/ala/aaaaaaaaaa')
+  await page.getByRole('button', { name: 'Lista zakupów' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Lista zakupów' })
+  const products = sheet.getByRole('list', { name: 'Produkty' })
+  await expect(products.getByRole('checkbox')).toHaveCount(19)
+  const butterRow = (text: string) => products.getByRole('listitem').filter({ hasText: text }).getByRole('checkbox')
+  await butterRow('250 g masło').click()
+  await sheet.getByRole('button', { name: 'Kopiuj pozostałe' }).click()
+  await expect(sheet.getByRole('status')).toContainText('Skopiowano')
+  expect(await page.locator('body').getAttribute('data-copied')).not.toContain('250 g masło')
+
+  await sheet.locator('summary').click()
+  const choice = sheet.getByRole('list', { name: 'Wybór przepisów' }).getByRole('checkbox', { name: /chleb żytni/ })
+  await choice.click()
+  await expect(butterRow('200 g masło')).not.toBeChecked()
+  await choice.click()
+  await expect(butterRow('250 g masło')).toBeChecked()
+  await butterRow('250 g masło').click()
+  await sheet.getByRole('button', { name: 'Kopiuj pozostałe' }).click()
+  await expect(sheet.getByRole('status')).toContainText('Skopiowano')
+  expect(await page.locator('body').getAttribute('data-copied')).toContain('• 250 g masło')
+})

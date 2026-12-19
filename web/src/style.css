@@ -239,8 +239,9 @@ a.recipe-card:hover { border-color: var(--accent-border); @apply shadow-sm; }
 .recipe-section, .recipe-extras, .recipe-follow-up { min-width: 0; }
 .recipe-section h2 { margin-bottom: .7rem; }
 .recipe-extras, .recipe-follow-up { display: grid; align-content: start; gap: 1.5rem; }
-.ingredients-meter { display: flex; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
+.ingredients-meter { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .875rem; }
 .ingredients-meter .button { padding-inline: .5rem; }
+.ingredients-meter .copy-result { flex-basis: 100%; order: 1; padding-bottom: .5rem; }
 .ingredient-group h3 { padding: .875rem 0 .375rem; }
 .ingredient { border-bottom: 1px solid var(--line); }
 .ingredient label { display: flex; align-items: center; gap: .7rem; min-height: 48px; padding: .45rem .35rem; cursor: pointer; font-size: .9375rem; }
@@ -493,6 +494,15 @@ button.profile-chip:hover { border-color: var(--accent-border); background: var(
 .list-detail-heading > div:first-child { min-width: 0; }
 .list-detail-heading p { margin-top: .5rem; }
 .list-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.shopping summary { cursor: pointer; min-height: 44px; padding-block: .625rem; color: var(--accent); font-weight: 600; }
+.shopping .muted, .shopping-footer { font-size: .875rem; }
+.shopping .sheet-content > p { margin-bottom: .5rem; }
+.shopping-rows li { border-top: 1px solid var(--line); }
+.shopping-rows label { display: flex; align-items: center; gap: .75rem; min-height: 48px; padding: .675rem .25rem; cursor: pointer; }
+.shopping-rows small { display: block; font-size: .8125rem; margin-top: .125rem; }
+.shopping-rows [data-checked] + span > span { text-decoration: line-through; color: var(--muted); }
+.shopping-footer { display: flex; align-items: center; gap: .5rem; justify-content: space-between; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: .75rem; }
+.shopping-footer .copy-result { flex-basis: 100%; }
 .recipe-with-action { display: grid; grid-template-rows: 1fr auto; }
 .remove-recipe { margin-top: .25rem; justify-self: start; text-align: start; }
 
