@@ -8,7 +8,7 @@ import { minutesLabel } from './food'
 import { filterLibraryByCategory } from './library'
 import { canEdit, LibraryStore, pendingUser, recipePhoto, userFor, viewingProfile } from './library-store'
 import { RecipeLists } from './lists'
-import { Ingredients, StepContent, useChecklist } from './recipe-parts'
+import { Ingredients, Portions, StepContent, useChecklist, usePortions } from './recipe-parts'
 import { cookHref, libraryHref } from './router'
 import { CookidooRating, Header, RecipePhoto, type BackLink } from './ui'
 
@@ -73,6 +73,7 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
   const editable = canEdit(state)
   const profile = viewingProfile(state)
   const checklist = useChecklist(recipe.id)
+  const portions = usePortions(recipe)
   const photo = recipePhoto(state, recipe)
   const categoryIds = state.catalogue?.categories?.get(recipe.id)
   const recipeCategories = categoryIds?.length ? categories.filter(({ id }) => categoryIds.includes(id)) : []
@@ -130,7 +131,8 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
         <div className="recipe-column">
           <section className="recipe-section ingredients-section">
             <h2>Składniki</h2>
-            <Ingredients recipe={recipe} checklist={checklist} />
+            <Portions portions={portions} />
+            <Ingredients recipe={portions.recipe} checklist={checklist} />
           </section>
           <aside className="recipe-extras">
             <Equipment recipe={recipe} />

@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useSyncExternalStore, useState, type Po
 import type { Recipe, TmSetting } from '../../shared/recipe'
 import { durationLabel, today } from './food'
 import { canEdit, LibraryStore } from './library-store'
-import { Ingredients, readLocal, StepContent, TmSettingValues, useChecklist } from './recipe-parts'
+import { servingsLabel } from './portions'
+import { Ingredients, Portions, readLocal, StepContent, TmSettingValues, useChecklist, usePortions } from './recipe-parts'
 import { cookHref, recipeHref } from './router'
 import { Confirmation, PreviewBanner, StandIn } from './ui'
 
@@ -141,6 +142,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   const editable = canEdit(state)
   const settings = step?.step.segments.flatMap((segment) => segment.kind === 'tm' ? [segment.setting] : []) ?? []
   const checklist = useChecklist(recipe.id)
+  const portions = usePortions(recipe)
   const clock = useTimers(recipe.id)
   const reduced = useReducedMotion()
   const previous = useRef(position)
@@ -185,6 +187,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   async function finish() {
     if (!await store.recordCooking(recipe.id, today())) return
     checklist.reset()
+    portions.reset()
     location.hash = recipeHref(recipe.id)
   }
 
@@ -198,7 +201,10 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
           <Dialog.Backdrop className="backdrop" />
           <Dialog.Popup className="ingredients-sheet">
             <div className="sheet-heading"><Dialog.Title>Składniki</Dialog.Title><Dialog.Close className="button quiet icon-button" aria-label="Zamknij składniki"><X size={22} /></Dialog.Close></div>
-            <div className="sheet-content"><Ingredients recipe={recipe} checklist={checklist} step={step?.step} /></div>
+            <div className="sheet-content">
+              <Portions portions={portions} />
+              <Ingredients recipe={portions.recipe} checklist={checklist} step={step?.step} />
+            </div>
           </Dialog.Popup>
         </Dialog.Portal>
       </Dialog.Root>
@@ -210,6 +216,9 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
           <div className="cook-progress">
             <h1 className="tabular-nums" aria-live="polite">Krok {position} z {steps.length}</h1>
             <progress value={position} max={steps.length} aria-label="Postęp gotowania" />
+            {portions.changed && recipe.servings && portions.recipe.servings && <p className="cook-amount muted tabular-nums">
+              Gotujesz <span lang={recipe.lang}>{servingsLabel(portions.recipe.servings, { accusative: true })}</span> zamiast {recipe.servings.amount.toLocaleString('pl')}. Ilości i czasy w krokach są z oryginału.
+            </p>}
           </div>
           <AnimatePresence initial={false} mode="wait">
             <motion.div key={position} lang={recipe.lang} className="cook-step"
@@ -235,7 +244,9 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
       <div className="cook-controls">
         <button className="button secondary" disabled={position === 1} onClick={() => navigate(-1)}><ArrowLeft size={21} aria-hidden="true" /> Wstecz</button>
         {position === steps.length
-          ? editable ? <Confirmation trigger={<><Check size={21} aria-hidden="true" /> Gotowe!</>} title="Ugotowane dzisiaj?" description="Dodamy dzisiejszą datę do historii i wyczyścimy listę składników." action="Ugotowane" onConfirm={finish} />
+          ? editable ? <Confirmation trigger={<><Check size={21} aria-hidden="true" /> Gotowe!</>} title="Ugotowane dzisiaj?"
+            description={portions.changed ? 'Dodamy dzisiejszą datę do historii, wyczyścimy listę składników i przywrócimy ilości z przepisu.'
+              : 'Dodamy dzisiejszą datę do historii i wyczyścimy listę składników.'} action="Ugotowane" onConfirm={finish} />
             : <a className="button primary" href={recipeHref(recipe.id)}><Check size={21} aria-hidden="true" /> Gotowe!</a>
           : <button className="button primary" onClick={() => navigate(1)}>Dalej <ArrowRight size={21} aria-hidden="true" /></button>}
       </div>

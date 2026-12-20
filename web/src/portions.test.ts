@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Recipe } from '../../shared/recipe'
+import { matchesIngredient } from './food'
 import { scaleRecipe, servingsLabel, stepAmount } from './portions'
 import { shoppingRows } from './shopping'
 
@@ -102,6 +103,11 @@ describe('przeliczanie składników', () => {
     expect(scaleRecipe(empty, 8)).toBe(empty)
     expect(scaleRecipe(original, 8).servings).toEqual({ amount: 8, unit: 'porcji' })
     expect(original).toEqual(before)
+  })
+
+  it.each(['jajka', 'żółtka', 'białka'])('still matches a step that mentions %s', (word) => {
+    const [ingredient] = scaleRecipe(recipe([['2 ' + word]]), 10).ingredientGroups[0].items
+    expect(matchesIngredient(ingredient, { segments: [{ kind: 'text', text: 'Dodaj ' + word + '.' }] })).toBe(true)
   })
 
   it('keeps grams summable on a shopping list', () => {

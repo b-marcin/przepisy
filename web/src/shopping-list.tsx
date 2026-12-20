@@ -1,10 +1,12 @@
 import { Checkbox } from '@base-ui/react/checkbox'
 import { Dialog } from '@base-ui/react/dialog'
 import { Check, ShoppingBasket, X } from 'lucide-react'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Recipe, RecipeId } from '../../shared/recipe'
 import { CopyList } from './copy-list'
 import { recipeCount } from './food'
+import { servingsLabel } from './portions'
+import { cookedRecipe } from './recipe-parts'
 import { shoppingRows, shoppingText } from './shopping'
 
 function toggle<T>(ids: ReadonlySet<T>, id: T) {
@@ -14,7 +16,17 @@ function toggle<T>(ids: ReadonlySet<T>, id: T) {
   return next
 }
 
-export function ShoppingList({ title, recipes, missing }: { title: string; recipes: Recipe[]; missing: number }) {
+/** The recipe as it will be cooked, named with its amount when that differs from the original. */
+function forShopping(recipe: Recipe) {
+  const cooked = cookedRecipe(recipe)
+  return cooked === recipe || !cooked.servings ? recipe
+    : { ...cooked, title: recipe.title + ' (' + servingsLabel(cooked.servings) + ')' }
+}
+
+export function ShoppingList({ title, recipes: originals, missing }: { title: string; recipes: Recipe[]; missing: number }) {
+  const [open, setOpen] = useState(false)
+  // Amounts live in localStorage, so they are read again each time the dialog opens.
+  const recipes = useMemo(() => open ? originals.map(forShopping) : originals, [originals, open])
   // null follows every recipe on the list, including ones that arrive later. Any choice by the user is kept as it is.
   const [chosen, choose] = useState<ReadonlySet<RecipeId> | null>(null)
   const [bought, mark] = useState<ReadonlySet<string>>(new Set())
@@ -22,7 +34,7 @@ export function ShoppingList({ title, recipes, missing }: { title: string; recip
   const rows = shoppingRows(selected)
   const remaining = rows.filter(row => !bought.has(row.id))
   const text = shoppingText(title, remaining)
-  return <Dialog.Root>
+  return <Dialog.Root open={open} onOpenChange={setOpen}>
     <Dialog.Trigger className="button secondary"><ShoppingBasket size={18} aria-hidden="true" /> Lista zakupów</Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Backdrop className="backdrop" />

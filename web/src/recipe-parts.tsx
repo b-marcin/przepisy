@@ -1,9 +1,11 @@
 import { Checkbox } from '@base-ui/react/checkbox'
-import { Check, Clock3, Gauge, RotateCcw, SlidersHorizontal, Thermometer, Wheat, Zap, type LucideIcon } from 'lucide-react'
-import { Fragment, useState } from 'react'
+import { NumberField } from '@base-ui/react/number-field'
+import { Check, Clock3, Gauge, Minus, Plus, RotateCcw, SlidersHorizontal, Thermometer, Wheat, Zap, type LucideIcon } from 'lucide-react'
+import { Fragment, useId, useMemo, useState } from 'react'
 import type { Recipe, Step, TmSetting } from '../../shared/recipe'
 import { CopyList } from './copy-list'
 import { detectDurations, durationLabel, matchesIngredient } from './food'
+import { scaleRecipe, servingsLabel, stepAmount } from './portions'
 import { ingredientText } from './shopping'
 import { cn } from './ui'
 
@@ -21,6 +23,61 @@ export function useChecklist(id: Recipe['id']) {
   }
   return { checked, change: (id: string, value: boolean) =>
     write(value ? [...checked, id] : checked.filter((item) => item !== id)), reset: () => write([]) }
+}
+
+const amountKey = (id: Recipe['id']) => 'przepisy:amount:' + id
+
+function readAmount(id: Recipe['id']) {
+  const saved = readLocal<unknown>(amountKey(id), null)
+  return typeof saved === 'number' && saved > 0 ? saved : null
+}
+
+/** The recipe scaled to the amount this device is cooking it for. */
+export function cookedRecipe(recipe: Recipe) {
+  return scaleRecipe(recipe, readAmount(recipe.id) ?? recipe.servings?.amount ?? 0)
+}
+
+export function usePortions(recipe: Recipe) {
+  const own = recipe.servings?.amount ?? 0
+  const [chosen, setChosen] = useState(() => readAmount(recipe.id))
+  const amount = chosen ?? own
+  const scaled = useMemo(() => scaleRecipe(recipe, amount), [recipe, amount])
+  function write(next: number | null) {
+    if (next === null || next === own) localStorage.removeItem(amountKey(recipe.id))
+    else localStorage.setItem(amountKey(recipe.id), JSON.stringify(next))
+    setChosen(next)
+  }
+  return { original: recipe, recipe: scaled, changed: scaled !== recipe, change: write, reset: () => write(null) }
+}
+
+export function Portions({ portions: { original, recipe, changed, change, reset } }: { portions: ReturnType<typeof usePortions> }) {
+  const id = useId()
+  if (!original.servings?.amount || !recipe.servings) return null
+  const own = original.servings.amount
+  const { amount, unit } = recipe.servings
+  return <div className="portions">
+    <div className="portions-heading">
+      <label htmlFor={id}>Ile gotujesz?</label>
+      {changed && <span className="muted tabular-nums">Przepis na <span lang={recipe.lang}>{servingsLabel(original.servings, { accusative: true })}</span></span>}
+    </div>
+    <div className="portions-controls">
+      <NumberField.Root id={id} value={amount} min={0} locale="pl" format={{ maximumFractionDigits: 2, useGrouping: false }}
+        onValueChange={(value, { direction }) => {
+          // An empty or zero field keeps the last valid amount, which the field shows again on blur.
+          if (direction) change(stepAmount(amount, direction, own))
+          else if (value) change(value)
+        }}>
+        <NumberField.Group className="portions-field">
+          <NumberField.Decrement className="button quiet icon-button" aria-label="Mniej" disabled={stepAmount(amount, -1, own) === amount}><Minus size={18} aria-hidden="true" /></NumberField.Decrement>
+          <NumberField.Input className="portions-input tabular-nums" inputMode="decimal" aria-roledescription="pole liczbowe" />
+          <NumberField.Increment className="button quiet icon-button" aria-label="Więcej"><Plus size={18} aria-hidden="true" /></NumberField.Increment>
+        </NumberField.Group>
+      </NumberField.Root>
+      <span className="portions-unit" lang={recipe.lang}>{unit}</span>
+      {changed && <button type="button" className="button quiet" onClick={reset}>Przywróć</button>}
+    </div>
+    {changed && <p className="muted">Ilości w krokach, czasy i temperatury są z oryginału. Sprawdź też, czy wszystko zmieści się w naczyniu.</p>}
+  </div>
 }
 
 const smallIngredientImage = '/t_web_ingredient_48x48/'

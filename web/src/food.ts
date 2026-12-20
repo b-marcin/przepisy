@@ -124,7 +124,7 @@ function stems(text: string) {
     .filter((word) => word.length >= 3 && !ignored.has(word))
     .map((word) => word.replace(/(?:owego|ego|owej|iego|ami|ach|ow|iem|om|em|ie|y|a|u|o|e|i|s)$/, (suffix) =>
       word.length - suffix.length >= 3 ? '' : suffix,
-    ).replace(/^masel$/, 'masl').replace(/^cukier$/, 'cukr').replace(/^jajek$/, 'jajk'))
+    ).replace(/^masel$/, 'masl').replace(/^cukier$/, 'cukr').replace(/^(jaj|zolt|bial)ek$/, '$1k'))
 }
 
 export function matchesIngredient(ingredient: Ingredient, step: Step) {
