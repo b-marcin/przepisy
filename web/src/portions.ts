@@ -121,7 +121,7 @@ function scaleText(text: string, factor: number, decimal: string) {
 
 const ownAmount = new RegExp('(?<![\\p{L}\\d])(?:' + number + ')\\s*' +
   '(?:(?:czubat|płask)\\p{L}+\\s+|(?:heaped|level|rounded)\\s+)?' +
-  '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|TL|EL|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'u')
+  '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|tl|el|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'iu')
 
 function scaleIngredient(ingredient: Ingredient, factor: number, decimal: string): Ingredient {
   const { text, note } = ingredient

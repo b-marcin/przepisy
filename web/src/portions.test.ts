@@ -85,11 +85,11 @@ describe('przeliczanie składników', () => {
   ])('only the leading amount changes: %s', (text, result) => expect(scaled(text, 2)).toBe(result))
 
   it('labels notes that state their own amount and leaves other notes alone', () => {
-    const notes = ['(ok. 150 g), na połówki', 'plus 1 łyżka', 'i 1 płaska łyżeczka', '(2 x 400 g tins)', '½ tsp extra',
+    const notes = ['plus 1 Tbsp for pasta', '(ok. 150 g), na połówki', 'plus 1 łyżka', 'i 1 płaska łyżeczka', '(2 x 400 g tins)', '½ tsp extra',
       'w 2 cm kostkę', 'odstawione na 10-15 min', 'pokrojone']
     const result = scaleRecipe(recipe(notes.map(note => ['1 cebula', note])), 8)
     expect(result.ingredientGroups[0].items.map(({ note }) => note)).toEqual([
-      ...notes.slice(0, 5).map(note => 'w przepisie: ' + note), ...notes.slice(5),
+      ...notes.slice(0, 6).map(note => 'w przepisie: ' + note), ...notes.slice(6),
     ])
   })
 
