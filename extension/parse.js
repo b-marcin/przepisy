@@ -104,15 +104,16 @@ var Cookidoo = (() => {
 
   function ingredient(item, baseUrl) {
     const note = text(item, ".recipe-ingredient__description")
+    const amount = text(item, ".recipe-ingredient__amount")
     const nameNode = item.querySelector(".recipe-ingredient__name")
     const copy = nameNode ?? item.cloneNode(true)
-    if (!nameNode) copy.querySelector(".recipe-ingredient__description")?.remove()
+    if (!nameNode) for (const node of all(copy, ".recipe-ingredient__description, .recipe-ingredient__amount")) node.remove()
     const name = clean(copy.textContent)
     const src = item.querySelector("img.recipe-ingredient__image")?.getAttribute("src")
     const address = src ? URL.parse(src, baseUrl) : null
     const icon = address?.origin === "https://assets.tmecosys.com" && !address.username && !address.password
       ? address.href : null
-    return name ? { text: name, note, icon } : null
+    return name ? { text: amount ? amount + " " + name : name, note, icon } : null
   }
 
   function step(item) {

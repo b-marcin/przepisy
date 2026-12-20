@@ -128,6 +128,27 @@ test("headings group lists and inline markup preserves spaces at Thermomix chips
   }])
 })
 
+test("an amount shown after the ingredient name leads its text", () => {
+  const doc = fixtureDocument()
+  const row = (name, rest) => '<li><recipe-ingredient><div class="recipe-ingredient__wrapper">' +
+    '<div class="recipe-ingredient__content">' + name + '</div>' + rest + '</div></recipe-ingredient></li>'
+  const named = (name, note = "") => '<span class="recipe-ingredient__name"> ' + name + ' </span>' +
+    (note && '<span class="recipe-ingredient__description">' + note + '</span>')
+  const amount = value => '<span class="recipe-ingredient__amount"> ' + value + ' </span>'
+  const cases = [
+    [row(named("green beans"), amount("320 \n  g")), "320 g green beans", null],
+    [row(named("fresh mild chilli"), amount("½ - 1")), "½ - 1 fresh mild chilli", null],
+    [row(named("parsnips", "cut in batons"), amount("2")), "2 parsnips", "cut in batons"],
+    [row(named("sea salt"), amount("")), "sea salt", null],
+    [row(named("150 g miodu", "gryczanego"), ""), "150 g miodu", "gryczanego"],
+    [row("plain yoghurt", amount("75 g")), "75 g plain yoghurt", null],
+    [row('oat milk <span class="recipe-ingredient__description">chilled</span>', amount("90 ml")), "90 ml oat milk", "chilled"]
+  ]
+  doc.querySelector("#ingredients-section").innerHTML = "<ul>" + cases.map(([html]) => html).join("") + "</ul>"
+  assert.deepEqual(parseCookidoo(doc, url).recipe.ingredientGroups[0].items.map(({ text, note }) => [text, note]),
+    cases.map(([, text, note]) => [text, note]))
+})
+
 test("blank preparation rows and empty setting placeholders do not count as steps", () => {
   const doc = fixtureDocument()
   const section = doc.querySelector("#preparation-steps-section")

@@ -40,6 +40,7 @@ Files:
   - Steps: each `<li>` of the ordered list(s) is a step. Each `<nobr>` inside it becomes a `tm` segment. Everything else is text.
   - Thermomix settings use one registry table (not branches) that maps unit words to seconds (`sek.`, `sec`, `s`, `Sek.`, `min`, `Min.`, `godz.`, `h`, `Std.`) and speed words (`obr.`, `speed`, `Stufe`), plus a glyph table for private-use icon characters. Confirmed glyph: `\ue001` = dough mode, shown after the word "Ciasto". Any other private-use glyph is recorded in `glyphs` and removed from `raw`. If the glyph table gains a guessed entry (reverse, spoon, turbo), mark it as unverified in a comment.
   - Durations that give a range ("9-10 min") take the upper bound.
+  - Ingredient `text` is the amount followed by the name ("150 g miodu"). Polish pages already write it that way in `.recipe-ingredient__name`. English pages put the amount after the name in `.recipe-ingredient__amount`, so it is moved to the front. A missing or empty amount leaves the name alone.
   - Ingredient `icon` is the `src` of the ingredient's `img.recipe-ingredient__image` when it is an https URL on `assets.tmecosys.com`, else null.
   - Loaded by a `<script>` tag in an extension page, the file only exposes `globalThis.Cookidoo` (`parseCookidoo`, `parseSetting`, `recipeLocation`, `searchLocation`) and does not auto-run.
 - `popup.html` / `popup.css` / `popup.js`. The popup is a state machine, one `state` value rendered by one `render(state)`:
