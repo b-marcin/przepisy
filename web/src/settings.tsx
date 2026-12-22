@@ -1,26 +1,31 @@
 import { Dialog } from '@base-ui/react/dialog'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun } from 'lucide-react'
+import { Check, ExternalLink, Monitor, Moon, RefreshCw, Sun, type LucideIcon } from 'lucide-react'
 import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import type { Profile, ProfileId } from '../../shared/recipe'
 import type { Connection } from './device'
 import { InviteDialog } from './invite-dialog'
 import { InvitePasteForm } from './invite-page'
-import { canEdit, canManageProfiles, deviceProfile, profilesFor, visibleProfiles, type LibraryStore } from './library-store'
+import { canEdit, canManageProfiles, deviceProfile, profilesFor, visibleProfiles } from './library-state'
+import { type LibraryStore } from './library-store'
 import { openInvite } from './router'
 import { activeProfiles, profileFile } from './profiles'
-import { GitHubSource } from './source'
+import { GitHubSource, isRepositoryName } from './source'
 import { Avatar, Confirmation, Header } from './ui'
 
 export type Theme = 'system' | 'light' | 'dark'
-export const defaultRepo = 'b-marcin/przepisy-data'
+const defaultRepo = 'b-marcin/przepisy-data'
 
-const themes = [
+const themes: { value: Theme; label: string; Icon: LucideIcon }[] = [
   { value: 'system', label: 'System', Icon: Monitor },
   { value: 'light', label: 'Jasny', Icon: Sun },
   { value: 'dark', label: 'Ciemny', Icon: Moon },
 ]
+
+export function isTheme(value: unknown): value is Theme {
+  return themes.some(theme => theme.value === value)
+}
 
 export function Settings({ connection, store, theme, onTheme, onConnect, onProfile }: {
   connection: Connection | null; store: LibraryStore | null; theme: Theme
@@ -31,7 +36,7 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
   const [disconnecting, setDisconnecting] = useState(false)
 
   return <>
-    {store ? <SettingsHeader store={store} /> : <Header tab="settings" />}
+    {store ? <SettingsHeader store={store} /> : <Header section="settings" />}
     <main className="shell settings-page">
       <div className="settings-heading"><h1>{store ? 'Ustawienia' : 'Połącz bibliotekę'}</h1></div>
       {store && <ProfilePicker store={store} connection={connection} onProfile={onProfile} />}
@@ -57,7 +62,7 @@ export function Settings({ connection, store, theme, onTheme, onConnect, onProfi
       <section className="settings-panel">
         <h2>Wygląd</h2>
         <ToggleGroup value={[theme]} onValueChange={([value]) => {
-          if (value === 'system' || value === 'light' || value === 'dark') onTheme(value)
+          if (isTheme(value)) onTheme(value)
         }} aria-label="Motyw" className="theme-options">
           {themes.map(({ value, label, Icon }) => <Toggle key={value} className="chip" value={value}><Icon size={17} aria-hidden="true" />{label}</Toggle>)}
         </ToggleGroup>
@@ -82,15 +87,14 @@ function ConnectionForm({ connection, connecting, disabled, onConnecting, onCanc
     const fields = new FormData(form)
     const token = String(fields.get('token') ?? '').trim()
     const repo = String(fields.get('repo') ?? '').trim()
-    if (!token || !/^[\w.-]+\/[\w.-]+$/.test(repo)) {
+    if (!token || !isRepositoryName(repo)) {
       setError(!token ? 'Wpisz token dostępu.' : 'Wpisz repozytorium w formacie właściciel/nazwa.')
       return
     }
     setError('')
     onConnecting(true)
     try {
-      const [owner, name] = repo.split('/')
-      await new GitHubSource(token, owner, name).snapshot()
+      await new GitHubSource({ token, repo }).snapshot()
       if (!form.isConnected) return
       form.reset()
       await onConnect({ token, repo })
@@ -116,7 +120,7 @@ function ConnectionForm({ connection, connecting, disabled, onConnecting, onCanc
 
 function SettingsHeader({ store }: { store: LibraryStore }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
-  return <Header tab="settings" store={deviceProfile(state) ? store : undefined} />
+  return <Header section="settings" store={deviceProfile(state) ? store : undefined} />
 }
 
 function ProfileIdentity({ profile }: { profile: Profile }) {

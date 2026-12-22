@@ -5,8 +5,9 @@ import { useState, useSyncExternalStore, type FormEvent } from 'react'
 import type { ListId, Profile, ProfileId, Recipe, RecipeId } from '../../shared/recipe'
 import { recipeCount } from './food'
 import { ShoppingList } from './shopping-list'
-import { RecipeCard } from './library'
-import { canEdit, deviceProfile, listsFor, recipePhoto, userFor, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { RecipeCard } from './recipe-card'
+import { canEdit, deviceProfile, listsFor, recipePhoto, userFor, viewingProfile, visibleProfiles } from './library-state'
+import { type LibraryStore } from './library-store'
 import { favoriteListId } from './profiles'
 import { libraryHref, listHref, listsHref } from './router'
 import { Confirmation, Header, RecipePhoto, StandIn } from './ui'
@@ -135,7 +136,7 @@ export function ListsPage({ store }: { store: LibraryStore }) {
   const otherProfiles = own?.id === active?.id && own?.role === 'admin'
     ? visibleProfiles(state).filter(({ id }) => id !== own.id) : []
   return <>
-    <Header tab="lists" store={store} />
+    <Header section="lists" store={store} />
     <main className="shell library-page lists-page">
       <div className="library-heading"><h1>Listy przepisów</h1></div>
       {active ? <>
@@ -183,7 +184,7 @@ export function ListPage({ store, profileId, id }: { store: LibraryStore; profil
   const recipes = title ? recipesFor(state, profileId, list?.recipeIds) : []
   const editable = canEdit(state, profileId)
   return <>
-    <Header tab="lists" store={store} listDetail owner={owner?.id !== state.deviceId ? owner : undefined} />
+    <Header section="lists" store={store} listDetail owner={owner?.id !== state.deviceId ? owner : undefined} />
     <main className="shell library-page lists-page">
       <a className="button quiet back list-back" href={listsHref}><ArrowLeft size={18} aria-hidden="true" /> Wszystkie listy</a>
       {title ? <>

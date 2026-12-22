@@ -47,7 +47,7 @@ function InviteDialogContent({ connection, profile }: { connection: Connection; 
     }
     setChecking(true)
     try {
-      await new GitHubSource(token, owner, repo).snapshot()
+      await new GitHubSource({ token, repo: connection.repo }).snapshot()
       if (!form.isConnected) return
       form.reset()
       setReady({ token, verified: true })

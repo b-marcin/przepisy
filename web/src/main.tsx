@@ -7,13 +7,14 @@ import { createRoot } from 'react-dom/client'
 import { Library } from './library'
 import { readDevice, sameDevice, saveDevice, subscribeDevice, withDeviceLock, type Connection, type Device } from './device'
 import { InvitePage, InviteWelcome, showsHomeScreenHint } from './invite-page'
-import { deviceProfile, LibraryStore, listsFor } from './library-store'
+import { deviceProfile, listsFor } from './library-state'
+import { LibraryStore } from './library-store'
 import { RecipePage } from './recipe-page'
-import { readLocal } from './recipe-parts'
+import { readLocal, writeLocal } from './local'
 import { libraryHref, listRouteHref, routeKey, settingsHref, leaveInvite, useRoute, useRouteScroll, type ListRoute } from './router'
 import { ListsPage, ListPage } from './lists'
 import { favoriteListId } from './profiles'
-import { Settings, type Theme } from './settings'
+import { isTheme, Settings, type Theme } from './settings'
 import { GitHubSource } from './source'
 import { Header, StandIn } from './ui'
 
@@ -22,8 +23,7 @@ const themeKey = 'przepisy:theme'
 
 function librarySource(connection: Connection | null) {
   if (connection) {
-    const [owner, repo] = connection.repo.split('/')
-    return { source: Promise.resolve(new GitHubSource(connection.token, owner, repo)), key: 'github:' + connection.repo.toLowerCase() }
+    return { source: Promise.resolve(new GitHubSource(connection)), key: 'github:' + connection.repo.toLowerCase() }
   }
   if (import.meta.env.DEV) return { source: import('./dev-source').then(({ DevSource }) => new DevSource()), key: 'fixtures' }
   return null
@@ -46,7 +46,10 @@ function App() {
     refresh()
     return unsubscribe
   }, [])
-  const [theme, setTheme] = useState<Theme>(() => readLocal(themeKey, 'system'))
+  const [theme, setTheme] = useState<Theme>(() => {
+    const saved = readLocal(themeKey)
+    return isTheme(saved) ? saved : 'system'
+  })
   const library = useMemo(() => librarySource(connection), [connection])
   const store = useMemo(() => library && new LibraryStore(library.source, library.key + ':profiles:' + (profile ?? ''),
     undefined, profile), [library, profile])
@@ -95,7 +98,7 @@ function App() {
       applyDevice({ connection, profile: id })
       location.hash = libraryHref
     })}
-    onTheme={(value) => { localStorage.setItem(themeKey, JSON.stringify(value)); setTheme(value) }}
+    onTheme={(value) => { writeLocal(themeKey, value); setTheme(value) }}
     onConnect={(next) => withDeviceLock(() => {
       applyDevice({ connection: next, profile: null })
       if (next) location.hash = settingsHref
@@ -123,7 +126,7 @@ function RecipeRoute({ route, store, origin }: {
   if (recipe) return <RecipePage recipe={recipe} store={store} back={back} />
   const loading = route.kind !== 'missing' && !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const auth = state.status.kind === 'authError'
-  return <><Header store={store} back={back} /><main className="shell library-page">
+  return <><Header section="recipe" store={store} back={back} /><main className="shell library-page">
     {loading ? <RecipeLoading />
       : <StandIn title={auth ? 'Brak dostępu do przepisu' : state.status.kind === 'offline' ? 'Przepis jest niedostępny offline' : 'Nie znaleziono przepisu'} icon={<BookOpen size={25} />}>
         <a href={auth ? settingsHref : libraryHref} className="button secondary">{auth ? 'Otwórz ustawienia' : 'Wróć do biblioteki'}</a>

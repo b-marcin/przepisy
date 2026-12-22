@@ -1,4 +1,5 @@
 import type { Ingredient, Recipe, Step } from '../../shared/recipe'
+import { fractionValue, quantityPattern } from './quantity'
 
 export function normalize(value: string) {
   return value.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
@@ -79,9 +80,8 @@ export function durationLabel(seconds: number) {
 }
 
 const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|h|min(?:ut[ayę]?|utes?|s)?\\.?|sek(?:und[ayę]?)?\\.?|sec(?:onds?|s)?\\.?|s'
-const amountPattern = '(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|\\d+(?:[.,]\\d+)?)'
-const rangeEnd = '(?:\\s*[–—-]\\s*' + amountPattern + ')?'
-const quantity = amountPattern + rangeEnd
+const rangeEnd = '(?:\\s*[–—-]\\s*' + quantityPattern + ')?'
+const quantity = quantityPattern + rangeEnd
 // Prefer explicit units in "1h20–30 min", but treat "1h30–2h" as two whole durations.
 const compactHours = '\\d+h[0-5]\\d(?![\\p{L}\\d])(?!' + rangeEnd + '\\s*(?:min|sek|sec|s\\b))'
 const part = quantity + '\\s*(?:' + unitPattern + ')(?!\\p{L})'
@@ -90,11 +90,7 @@ const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(' + duration + ')(?:\\s*[
 const partPattern = new RegExp('(' + quantity + ')\\s*(' + unitPattern + ')(?!\\p{L})', 'giu')
 
 function durationAmount(value: string) {
-  const text = value.replace(/[¼½¾⅐-⅞]/u, glyph => ' ' + glyph.normalize('NFKC')).trim()
-  const fraction = /^(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)$/.exec(text)
-  if (!fraction) return Number(text.replace(',', '.'))
-  const [, whole = '0', numerator, denominator] = fraction
-  return Number(whole) + Number(numerator) / Number(denominator)
+  return fractionValue(value) ?? Number(value.trim().replace(',', '.'))
 }
 
 function boundSeconds(bound: string) {

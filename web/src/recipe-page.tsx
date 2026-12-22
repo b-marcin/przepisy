@@ -5,9 +5,11 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { categories } from '../../shared/categories'
 import type { Recipe, UserData } from '../../shared/recipe'
 import { minutesLabel } from './food'
-import { filterLibraryByCategory } from './library'
-import { canEdit, LibraryStore, pendingUser, recipePhoto, userFor, viewingProfile } from './library-store'
+import { filterLibraryByCategory } from './library-filter'
+import { canEdit, pendingUser, recipePhoto, userFor, viewingProfile } from './library-state'
+import { LibraryStore } from './library-store'
 import { RecipeLists } from './lists'
+import { servingsLabel } from './portions'
 import { Ingredients, Portions, StepContent, useChecklist, usePortions } from './recipe-parts'
 import { cookHref, libraryHref } from './router'
 import { CookidooRating, Header, RecipePhoto, type BackLink } from './ui'
@@ -79,7 +81,7 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
   const recipeCategories = categoryIds?.length ? categories.filter(({ id }) => categoryIds.includes(id)) : []
   let stepNumber = 0
   return <>
-    <Header store={store} back={back} />
+    <Header section="recipe" store={store} back={back} />
     <main className="shell recipe-page">
       <div className={'recipe-hero' + (photo?.blob ? ' has-photo' : '')}>
         {photo && <RecipePhoto recipe={recipe} store={store} className="hero-photo" eager />}
@@ -89,7 +91,7 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
             {recipe.rating && <li><CookidooRating rating={recipe.rating} detailed /></li>}
             {recipe.times.prepMin !== null && <li><Timer size={18} aria-hidden="true" /> Przygotowanie {minutesLabel(recipe.times.prepMin)}</li>}
             {recipe.times.totalMin !== null && <li><Clock3 size={18} aria-hidden="true" /> Razem {minutesLabel(recipe.times.totalMin)}</li>}
-            {recipe.servings && <li lang={recipe.lang}><Users size={18} aria-hidden="true" /> {recipe.servings.amount} {recipe.servings.unit}</li>}
+            {recipe.servings && <li lang={recipe.lang}><Users size={18} aria-hidden="true" /> {servingsLabel(recipe.servings)}</li>}
             {recipe.difficulty && <li lang={recipe.lang}><Gauge size={18} aria-hidden="true" /> {recipe.difficulty}</li>}
             {recipe.devices.length > 0 && <li className="device-facts">{recipe.devices.map((device) =>
               <span key={device} className="device-badge">{device}</span>)}</li>}

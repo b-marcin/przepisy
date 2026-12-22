@@ -1,26 +1,24 @@
 import type { ProfileId } from '../../shared/recipe'
+import { decodeBase64, encodeBase64 } from './base64'
 import { isProfileId, record } from './profiles'
+import { isRepositoryName } from './source'
 
 export interface Invite { v: 1; repo: string; token: string; profile: ProfileId }
 
 export const inviteHref = (payload: string) => '#/zaproszenie/' + payload
 
 export function encodeInvite(invite: Invite): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(invite))
-  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+  return encodeBase64(JSON.stringify(invite)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
 }
 
 export function decodeInvite(payload: string): Invite | null {
   if (!payload || /[^A-Za-z0-9_-]/.test(payload)) return null
   try {
     const base64 = payload.replace(/-/g, '+').replace(/_/g, '/')
-    const binary = atob(base64)
-    if (btoa(binary).replace(/=+$/, '') !== base64) return null
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
-    const value: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-    if (!record(value) || value.v !== 1 || typeof value.repo !== 'string' ||
-      !/^[\w.-]+\/[\w.-]+$/.test(value.repo) ||
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(decodeBase64(base64))
+    if (encodeBase64(text).replace(/=+$/, '') !== base64) return null
+    const value: unknown = JSON.parse(text)
+    if (!record(value) || value.v !== 1 || !isRepositoryName(value.repo) ||
       typeof value.token !== 'string' || !value.token || /\s/.test(value.token) || !isProfileId(value.profile)) return null
     return { v: 1, repo: value.repo, token: value.token, profile: value.profile }
   } catch {

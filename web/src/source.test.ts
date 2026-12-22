@@ -3,7 +3,7 @@ import type { ProfilesFile, RecipeId, UserData } from '../../shared/recipe'
 import { applyProfileChanges, newProfileId, requireProfiles } from './profiles'
 import { GitHubSource, RateLimitError } from './source'
 
-const source = new GitHubSource('token', 'owner', 'recipes')
+const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
 const root = 'https://api.github.com/repos/owner/recipes'
 const data: UserData = {
   schema: 1, id: 'r1' as RecipeId, note: 'Więcej mąki', favorite: true, rating: 4, cookedOn: [], updatedAt: '',
@@ -171,7 +171,7 @@ it('rejects a 304 on a non-tree REST request', async () => {
 })
 
 it('falls back to REST for the session when GraphQL access is denied', async () => {
-  const source = new GitHubSource('token', 'owner', 'recipes')
+  const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const fetch = vi.fn()
     .mockResolvedValueOnce(response({ message: 'Resource not accessible' }, 403))
     .mockResolvedValueOnce(response({ content: 'dGV4dA==' }))
@@ -185,26 +185,27 @@ it('falls back to REST for the session when GraphQL access is denied', async () 
 })
 
 it('treats a bare HTTP 429 as throttling without spending the REST budget', async () => {
-  const source = new GitHubSource('token', 'owner', 'recipes')
+  const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const fetch = vi.fn().mockImplementation(async () => new Response(null, { status: 429 }))
   vi.stubGlobal('fetch', fetch)
   await expect(source.readTexts(['first'])).rejects.toBeInstanceOf(RateLimitError)
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
-it('reads missing GraphQL results via REST and still tries GraphQL on the next read', async () => {
-  const source = new GitHubSource('token', 'owner', 'recipes')
+it('reads missing and truncated GraphQL results via REST and still tries GraphQL on the next read', async () => {
+  const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const fetch = vi.fn()
     .mockResolvedValueOnce(response({ data: { repository: {
-      b0: { oid: 'first', text: 'text' }, b1: { oid: 'missing', text: null },
+      b0: { oid: 'first', text: 'text' }, b1: { oid: 'missing', text: null }, b2: { oid: 'long', isTruncated: true, text: 'cut' },
     } } }))
     .mockResolvedValueOnce(response({ content: 'b3RoZXI=' }))
+    .mockResolvedValueOnce(response({ content: 'd2hvbGU=' }))
     .mockResolvedValueOnce(response({ data: { repository: { b0: { oid: 'next', text: 'next' } } } }))
   vi.stubGlobal('fetch', fetch)
-  expect(await source.readTexts(['first', 'missing'])).toEqual(new Map([['first', 'text'], ['missing', 'other']]))
+  expect(await source.readTexts(['first', 'missing', 'long'])).toEqual(new Map([['first', 'text'], ['missing', 'other'], ['long', 'whole']]))
   expect(await source.readTexts(['next'])).toEqual(new Map([['next', 'next']]))
   expect(fetch.mock.calls.map(([url]) => url)).toEqual([
-    'https://api.github.com/graphql', root + '/git/blobs/missing', 'https://api.github.com/graphql',
+    'https://api.github.com/graphql', root + '/git/blobs/missing', root + '/git/blobs/long', 'https://api.github.com/graphql',
   ])
 })
 
@@ -213,7 +214,7 @@ it.each([
   { status: 403, body: { message: 'API rate limit exceeded' } },
   { status: 429, body: {} },
 ])('classifies GraphQL rate limits without falling back, HTTP $status', async ({ status, body }) => {
-  const source = new GitHubSource('token', 'owner', 'recipes')
+  const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const now = Date.now()
   const fetch = vi.fn().mockResolvedValue(Response.json(body, { status, headers: { 'retry-after': '15' } }))
   vi.stubGlobal('fetch', fetch)

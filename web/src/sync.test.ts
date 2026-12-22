@@ -2,9 +2,12 @@
 import 'fake-indexeddb/auto'
 import { expect, it, vi } from 'vitest'
 import type { ListId, ProfilesFile, RecipeId, RecipeList, UserData } from '../../shared/recipe'
-import { LibraryStore, listsFor, profilesFor, userFor, visibleProfiles } from './library-store'
+import { listsFor, profilesFor, recipePhoto, userFor, visibleProfiles } from './library-state'
+import { LibraryStore } from './library-store'
 import { listPath, profileFile, requireProfiles, userPath } from './profiles'
 import { GitHubSource, HttpError, type LibrarySource } from './source'
+
+import fixture from '../../fixtures/data/recipes/r900001.json?raw'
 
 const people = requireProfiles('{"schema":1,"profiles":[{"id":"ala","name":"Ala","role":"admin"},{"id":"jan","name":"Jan","role":"member"}]}')
 const [admin, member] = people.profiles
@@ -33,7 +36,7 @@ function repository() {
   const source = {
     snapshot: vi.fn(async () => ({ files: { ...files } })),
     readTexts: async keys => new Map(keys.map(key => [key, blobs.get(key)!])),
-    readBlob: async () => { throw Error('Unexpected image read') },
+    readBlob: async (_sha: string): Promise<Uint8Array<ArrayBuffer>> => { throw Error('Unexpected image read') },
     write: vi.fn<LibrarySource['write']>(async (path, data, sha) => {
       if (files[path] !== sha) throw new HttpError(409)
       return save(path, data)
@@ -212,7 +215,7 @@ it('frees a title before using it on a list that was edited earlier in the queue
 
 it('does not retry a delete against a newer file after stopping', async () => {
   const repo = repository()
-  const client = new GitHubSource('fixture', 'owner', 'repo')
+  const client = new GitHubSource({ token: 'fixture', repo: 'owner/repo' })
   repo.source.delete.mockImplementation(client.delete.bind(client))
   const store = repo.open()
   const stop = store.watch()
@@ -459,4 +462,70 @@ it('merges cooking events including two on one day, even after a lost response',
   expect(await repo.open().sync()).toBe(true)
   expect(repo.read(notePath).cookedOn.sort()).toEqual(['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-03'])
   expect(repo.read(notePath).favorite).toBe(true)
+})
+
+function holdNextWrite(repo: ReturnType<typeof repository>) {
+  const send = repo.source.write.getMockImplementation()!
+  let release!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  repo.source.write.mockImplementationOnce(async (...args) => { await held; return send(...args) })
+  return release
+}
+
+it.each(['edited', 'created'])('deletes a list while the version %s on this device is still being sent', async kind => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  const release = holdNextWrite(repo)
+  let id = listId
+  if (kind === 'created') id = (await store.saveList(admin.id, { title: 'New' })).id!
+  else await store.setListRecipe(admin.id, id, recipe, true)
+  const path = listPath(admin.id, id)
+  await vi.waitFor(() => expect(repo.source.write).toHaveBeenCalledOnce())
+  await store.deleteList(admin.id, id)
+  release()
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().listConflicts.size).toBe(0)
+  expect(repo.source.delete).toHaveBeenCalledOnce()
+  expect(repo.files[path]).toBeUndefined()
+  expect(listsFor(store.getState()).some(entry => entry.id === id)).toBe(false)
+})
+
+it('still protects a list another device changed after this device sent its edit', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  const release = holdNextWrite(repo)
+  await store.setListRecipe(admin.id, listId, recipe, true)
+  await vi.waitFor(() => expect(repo.source.write).toHaveBeenCalledOnce())
+  await store.deleteList(admin.id, listId)
+  const snapshot = repo.source.snapshot.getMockImplementation()!
+  repo.source.snapshot.mockImplementationOnce(async () => {
+    repo.save(lunch, { ...list, title: 'Changed elsewhere' })
+    return snapshot()
+  })
+  release()
+  expect(await store.sync()).toBe(false)
+  expect(repo.source.delete).not.toHaveBeenCalled()
+  expect(store.getState().listConflicts.has(lunch)).toBe(true)
+})
+
+it('keeps a photo that arrives while a change is being sent', async () => {
+  const repo = repository(), store = repo.open()
+  const image = { path: 'images/r1.png', mime: 'image/png', width: null, height: null }
+  repo.save('recipes/r1.json', { ...JSON.parse(fixture), id: recipe, image })
+  repo.save(image.path, 'photo')
+  await store.sync()
+  let arrive!: () => void
+  const readBlob = vi.spyOn(repo.source, 'readBlob').mockImplementation(() =>
+    new Promise(resolve => { arrive = () => resolve(new Uint8Array([1])) }))
+  store.requestPhoto(image)
+  await vi.waitFor(() => expect(readBlob).toHaveBeenCalledOnce())
+  const release = holdNextWrite(repo)
+  await store.edit(recipe, { note: 'New' })
+  await vi.waitFor(() => expect(repo.source.write).toHaveBeenCalledOnce())
+  arrive()
+  await vi.waitFor(() => expect(store.getState().photos.size).toBe(1))
+  release()
+  expect(await store.sync()).toBe(true)
+  const state = store.getState()
+  expect(recipePhoto(state, state.catalogue!.recipes[0])?.blob).toBeInstanceOf(Blob)
 })

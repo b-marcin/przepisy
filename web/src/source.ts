@@ -1,5 +1,7 @@
 import type { ProfilesFile, RecipeList, UserData } from '../../shared/recipe'
+import { decodeBase64, encodeBase64 } from './base64'
 import { categoriesFile } from './categories'
+import type { Connection } from './device'
 import { mapLimited } from './map-limited'
 import { assertRetains, invalidProfiles, profileFile, record, requireProfiles } from './profiles'
 
@@ -54,18 +56,26 @@ export function isAuthError(error: unknown) {
   return error instanceof HttpError && [401, 403, 404].includes(error.status)
 }
 
+export function isRepositoryName(value: unknown): value is string {
+  return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value)
+}
+
 function base64Json(data: UserData | RecipeList | ProfilesFile) {
-  const bytes = new TextEncoder().encode(JSON.stringify(data, null, 2) + '\n')
-  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''))
+  return encodeBase64(JSON.stringify(data, null, 2) + '\n')
 }
 
 export class GitHubSource implements LibrarySource {
+  private readonly token: string
+  private readonly owner: string
+  private readonly name: string
   private readonly root: string
   private budget?: LibrarySource['restBudget']
   private useREST = false
 
-  constructor(private readonly token: string, private readonly owner: string, private readonly repo: string) {
-    this.root = 'https://api.github.com/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(repo)
+  constructor({ token, repo }: Connection) {
+    this.token = token
+    ;[this.owner, this.name] = repo.split('/')
+    this.root = 'https://api.github.com/repos/' + encodeURIComponent(this.owner) + '/' + encodeURIComponent(this.name)
   }
 
   private async send(url: string, init?: RequestInit) {
@@ -123,7 +133,7 @@ export class GitHubSource implements LibrarySource {
 
   async readBlob(sha: string) {
     const blob: { content: string } = await (await this.rest('/git/blobs/' + encodeURIComponent(sha))).json()
-    return Uint8Array.from(atob(blob.content), (character) => character.charCodeAt(0))
+    return decodeBase64(blob.content)
   }
 
   async readTexts(requested: string[]) {
@@ -150,17 +160,17 @@ export class GitHubSource implements LibrarySource {
 
   private async graphqlTexts(shas: string[]) {
     const fields = shas.map((sha, index) =>
-      'b' + index + ': object(oid: ' + JSON.stringify(sha) + ') { ... on Blob { oid text } }')
+      'b' + index + ': object(oid: ' + JSON.stringify(sha) + ') { ... on Blob { oid isTruncated text } }')
     const query = 'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { ' +
       fields.join('\n') + ' } }'
     const response = await this.send('https://api.github.com/graphql', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, variables: { owner: this.owner, name: this.repo } }),
+      body: JSON.stringify({ query, variables: { owner: this.owner, name: this.name } }),
     })
     if (!response.ok) throw new HttpError(response.status)
     const result: {
       errors?: { type?: string }[]
-      data?: { repository?: Record<string, { oid?: unknown; text?: unknown } | null> | null }
+      data?: { repository?: Record<string, { oid?: unknown; isTruncated?: unknown; text?: unknown } | null> | null }
     } = await response.json()
     if (result.errors?.some(({ type }) => type === 'RATE_LIMITED')) throw new RateLimitError(retryTime(response.headers))
     const repository = result.data?.repository
@@ -168,7 +178,8 @@ export class GitHubSource implements LibrarySource {
     const texts = new Map<string, string>()
     shas.forEach((sha, index) => {
       const blob = repository['b' + index]
-      if (blob?.oid === sha && typeof blob.text === 'string') texts.set(sha, blob.text.replace(/^\uFEFF/, ''))
+      // GitHub cuts large files short here. Those are read through REST with the other missing ones.
+      if (blob?.oid === sha && !blob.isTruncated && typeof blob.text === 'string') texts.set(sha, blob.text.replace(/^\uFEFF/, ''))
     })
     return texts
   }
@@ -193,8 +204,7 @@ export class GitHubSource implements LibrarySource {
       if (!record(result) || typeof result.sha !== 'string' || !result.sha || typeof result.content !== 'string') {
         return null
       }
-      const bytes = Uint8Array.from(atob(result.content.replace(/\s/g, '')), (character) => character.charCodeAt(0))
-      return { sha: result.sha, file: requireProfiles(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) }
+      return { sha: result.sha, file: requireProfiles(new TextDecoder('utf-8', { fatal: true }).decode(decodeBase64(result.content))) }
     } catch {
       return null
     }

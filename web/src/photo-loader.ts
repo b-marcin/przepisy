@@ -5,22 +5,10 @@ import { RateLimitError, type LibrarySource, type Snapshot } from './source'
 
 const photoLimit = 6
 const reservedRequests = 300
-const imageBatchMs = 50
+const photoBatchMs = 50
 const budgetGraceMs = 3_000
 
-type PhotoCatalogue = { snapshot: Snapshot; recipes: readonly Recipe[]; images: Record<string, Blob> }
-
-function imagePathsBySha({ recipes, snapshot }: PhotoCatalogue) {
-  const files = new Map<string, string[]>()
-  for (const { image } of recipes) {
-    const sha = image && snapshot[image.path]
-    if (!image || !sha) continue
-    const paths = files.get(sha) ?? []
-    paths.push(image.path)
-    files.set(sha, paths)
-  }
-  return files
-}
+type Photos = ReadonlyMap<string, Blob>
 
 export class PhotoLoader {
   private readonly interests = new Set<{ image: RecipeImage }>()
@@ -33,43 +21,43 @@ export class PhotoLoader {
   constructor(private readonly options: {
     source: Promise<LibrarySource>
     canFetch: () => boolean
-    catalogue: () => PhotoCatalogue | null
+    snapshot: () => Snapshot | undefined
+    photos: () => Photos
     onRateLimit: (error: RateLimitError) => void
-    publish: (images: Record<string, Blob>) => void
+    publish: (photos: Photos) => void
   }) {}
 
-  async readCachedImages(catalogue: PhotoCatalogue) {
-    const previous = this.options.catalogue()
-    const missing: [string, string[]][] = []
-    for (const [sha, paths] of imagePathsBySha(catalogue)) {
-      const blob = paths.map((path) => previous?.snapshot[path] === sha ? previous.images[path] : undefined).find(Boolean)
-      if (blob) for (const path of paths) catalogue.images[path] = blob
-      else missing.push([sha, paths])
-    }
-    if (!missing.length) return
-    const blobs = await getMany<Blob>(missing.map(([sha]) => blobKey(sha)), database)
-    missing.forEach(([, paths], index) => {
-      const blob = blobs[index]
-      if (blob) for (const path of paths) catalogue.images[path] = blob
-    })
+  /** The photos these recipes use that are already on this device. */
+  async cached(recipes: readonly Recipe[], snapshot: Snapshot): Promise<Photos> {
+    const shas = [...new Set(recipes.flatMap(({ image }) => (image && snapshot[image.path]) ?? []))]
+    const loaded = this.options.photos()
+    const missing = shas.filter(sha => !loaded.has(sha))
+    const blobs = missing.length ? await getMany<Blob | undefined>(missing.map(blobKey), database) : []
+    const stored = new Map(missing.map((sha, index) => [sha, blobs[index]]))
+    // Read the loaded photos again: more may have arrived while the database was read.
+    const current = this.options.photos()
+    return new Map(shas.flatMap((sha): [string, Blob][] => {
+      const blob = current.get(sha) ?? stored.get(sha)
+      return blob ? [[sha, blob]] : []
+    }))
   }
 
   request(image: RecipeImage): () => void {
     const interest = { image }
     this.interests.add(interest)
-    this.drain()
+    void this.drain()
     return () => { this.interests.delete(interest) }
   }
 
   async drain() {
     if (!this.interests.size || !this.options.canFetch()) return
     const source = await this.options.source.catch(() => null)
-    const catalogue = this.options.catalogue()
-    if (!source || !catalogue || !this.options.canFetch()) return
+    const snapshot = this.options.snapshot()
+    if (!source || !snapshot || !this.options.canFetch()) return
     for (const { image: { path, mime } } of this.interests) {
       if (this.reads.size >= photoLimit) break
-      const sha = catalogue.snapshot[path]
-      if (!sha || catalogue.images[path] || this.reads.has(sha) || this.batch.has(sha) || this.failed.has(sha)) continue
+      const sha = snapshot[path]
+      if (!sha || this.options.photos().has(sha) || this.reads.has(sha) || this.batch.has(sha) || this.failed.has(sha)) continue
       const budget = source.restBudget
       if (budget && budget.remaining < reservedRequests && budget.reset > Date.now()) {
         this.wakeTimer ??= setTimeout(() => {
@@ -86,28 +74,23 @@ export class PhotoLoader {
     try {
       const blob = new Blob([await source.readBlob(sha)], { type: mime })
       await set(blobKey(sha), blob, database)
-      if (!this.options.catalogue()) return
+      if (!this.options.snapshot()) return
       this.batch.set(sha, blob)
-      this.batchTimer ??= setTimeout(() => this.publishBatch(), imageBatchMs)
+      this.batchTimer ??= setTimeout(() => this.publishBatch(), photoBatchMs)
     } catch (error) {
       if (error instanceof RateLimitError) this.options.onRateLimit(error)
       else this.failed.add(sha)
     } finally {
       this.reads.delete(sha)
-      this.drain()
+      void this.drain()
     }
   }
 
   private publishBatch() {
     this.batchTimer = undefined
-    const catalogue = this.options.catalogue()
-    const images: Record<string, Blob> = {}
-    if (catalogue) for (const [sha, paths] of imagePathsBySha(catalogue)) {
-      const blob = this.batch.get(sha)
-      if (blob) for (const path of paths) images[path] = blob
-    }
+    const photos = new Map(this.batch)
     this.batch.clear()
-    if (catalogue) this.options.publish(images)
+    if (this.options.snapshot()) this.options.publish(photos)
   }
 
   retryFailed() { this.failed.clear() }

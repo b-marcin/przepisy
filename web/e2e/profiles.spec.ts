@@ -65,6 +65,7 @@ test('administrator dodaje, zmienia imię, ukrywa i przywraca osobę', async ({ 
   await connect(page, accessToken)
   await page.getByRole('button', { name: 'Ala Administrator' }).click()
   await page.getByRole('link', { name: 'Ustawienia', exact: true }).click()
+  await expect(page.getByRole('navigation').locator('[aria-current]')).toHaveCount(0)
   const people = page.getByRole('region', { name: 'Osoby', exact: true })
   const add = people.getByRole('form', { name: 'Dodaj osobę' })
   const name = add.getByRole('textbox', { name: 'Imię' })

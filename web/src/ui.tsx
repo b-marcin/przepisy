@@ -6,7 +6,8 @@ import { ArrowLeft, BookOpen, Check, ChevronDown, Eye, Settings2, Star } from 'l
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Profile, Recipe } from '../../shared/recipe'
 import { ratingLabel, reviewCount, reviewLabel } from './food'
-import { recipePhoto, viewingProfile, visibleProfiles, type LibraryStore } from './library-store'
+import { recipePhoto, viewingProfile, visibleProfiles } from './library-state'
+import { type LibraryStore } from './library-store'
 import { libraryHref, listsHref, settingsHref } from './router'
 
 export function cn(...inputs: ClassValue[]) {
@@ -59,8 +60,8 @@ function ProfileHeader({ store, onSwitch }: { store: LibraryStore; onSwitch: () 
 
 export type BackLink = { href: string; label: string }
 
-export function Header({ library = false, tab, store, listDetail = false, owner, back }: {
-  library?: boolean; tab?: 'lists' | 'settings'; store?: LibraryStore; listDetail?: boolean; owner?: Profile; back?: BackLink
+export function Header({ section, store, listDetail = false, owner, back }: {
+  section: 'library' | 'recipe' | 'lists' | 'settings'; store?: LibraryStore; listDetail?: boolean; owner?: Profile; back?: BackLink
 }) {
   function onSwitch() {
     if (listDetail) location.hash = listsHref
@@ -68,15 +69,15 @@ export function Header({ library = false, tab, store, listDetail = false, owner,
   return <>
     <header className="masthead">
       <nav className={cn('shell masthead-inner', store && 'with-sections')} aria-label="Nawigacja główna">
-        {library || tab === 'lists' ? <a className="brand" href={libraryHref} aria-label="Biblioteka"><BookOpen size={21} aria-hidden="true" /> Przepisy</a>
+        {section === 'library' || section === 'lists' ? <a className="brand" href={libraryHref} aria-label="Biblioteka"><BookOpen size={21} aria-hidden="true" /> Przepisy</a>
           : <a className="button quiet back" href={back?.href ?? libraryHref} onClick={(event) => {
             if (!back || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
             event.preventDefault()
             history.back()
           }}><ArrowLeft size={19} aria-hidden="true" /> {back?.label ?? 'Biblioteka'}</a>}
         {store && <div className="section-nav">
-          <a href={libraryHref} aria-current={tab === undefined ? 'page' : undefined}>Przepisy</a>
-          <a href={listsHref} aria-current={tab ? 'page' : undefined}>Listy</a>
+          <a href={libraryHref} aria-current={section === 'library' || section === 'recipe' ? 'page' : undefined}>Przepisy</a>
+          <a href={listsHref} aria-current={section === 'lists' ? 'page' : undefined}>Listy</a>
         </div>}
         <div className="masthead-actions">
           {store && <ProfileHeader store={store} onSwitch={onSwitch} />}

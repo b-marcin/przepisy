@@ -1,4 +1,5 @@
 import type { Ingredient, Recipe } from '../../shared/recipe'
+import { fractionValue, quantityPattern } from './quantity'
 
 type Servings = NonNullable<Recipe['servings']>
 type Form = 'one' | 'few' | 'many' | 'fraction' | 'belowOne' | 'accusative'
@@ -68,17 +69,14 @@ function inflect(text: string, form: Form): string {
   return match[1] + word[form] + (word.adjective ? inflect(rest, form) : rest)
 }
 
-const glyphs = '¼½¾⅐-⅞'
-const number = '(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|(?:\\d+\\s*)?[' + glyphs + ']|\\d+(?:[.,]\\d+)?'
-const leadingQuantity = new RegExp('^(' + number + ')(?:(\\s*[-–—]\\s*)(' + number + '))?', 'u')
+const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:(\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'u')
 /** What may follow a quantity. Percentages, ratios and split numbers such as "1 000" are not amounts to scale. */
 const afterQuantity = /^(?!\s*[%:]|\s+\d)(?:\s|\p{L}|$)/u
 const metricUnit = /^\s*(g|ml|kg|l)(?![\p{L}\p{M}])/u
 
 function parse(text: string, decimal: string) {
-  const [, whole = '0', numerator, denominator] =
-    /^(?:(\d+)\s+)?(\d+)\s*[/⁄]\s*(\d+)$/u.exec(text.replace(/[¼½¾⅐-⅞]/u, glyph => ' ' + glyph.normalize('NFKC')).trim()) ?? []
-  if (numerator) return Number(whole) + Number(numerator) / Number(denominator)
+  const fraction = fractionValue(text)
+  if (fraction !== null) return fraction
   const thousands = /^[1-9]\d{0,2}([.,])\d{3}$/.exec(text)
   return Number(thousands && thousands[1] !== decimal ? text.replace(thousands[1], '') : text.replace(',', '.'))
 }
@@ -119,7 +117,7 @@ function scaleText(text: string, factor: number, decimal: string) {
   return quantity + (unit ? rest : inflect(rest, formFor(Math.max(...scaled.map(({ value }) => value)))))
 }
 
-const ownAmount = new RegExp('(?<![\\p{L}\\d])(?:' + number + ')\\s*' +
+const ownAmount = new RegExp('(?<![\\p{L}\\d])' + quantityPattern + '\\s*' +
   '(?:(?:czubat|płask)\\p{L}+\\s+|(?:heaped|level|rounded)\\s+)?' +
   '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|tl|el|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'iu')
 

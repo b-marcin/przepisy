@@ -3,7 +3,8 @@ import 'fake-indexeddb/auto'
 import { set } from 'idb-keyval'
 import { expect, it, vi } from 'vitest'
 import type { ProfilesFile, RecipeId } from '../../shared/recipe'
-import { deviceProfile, LibraryStore, listsFor, profilesFor, userFor, visibleProfiles, viewingProfile } from './library-store'
+import { deviceProfile, listsFor, profilesFor, recipePhoto, userFor, visibleProfiles, viewingProfile } from './library-state'
+import { LibraryStore } from './library-store'
 import { database } from './library-cache'
 import { applyProfileChanges, assertRetains, isListId, isProfileId, listPath, profileFile, userPath } from './profiles'
 import { GitHubSource, HttpError, type LibrarySource } from './source'
@@ -367,6 +368,7 @@ it('loads requested photos only, deduplicates SHA, cancels queued work and publi
   const snapshot = Object.fromEntries(images.flatMap(({ path }, index) => [
     ['recipes/r' + index + '.json', 'pool-recipe:' + index], [path, shas[index]],
   ]))
+  const loaded = [...shas.slice(0, 6), shas[8]].sort()
   const pending: (() => void)[] = []
   const source = {
     snapshot: async () => ({ files: snapshot }),
@@ -395,15 +397,17 @@ it('loads requested photos only, deduplicates SHA, cancels queued work and publi
   await vi.waitFor(() => expect(source.readBlob).toHaveBeenCalledTimes(7))
   expect(source.readBlob.mock.calls.flat()).toEqual([...shas.slice(0, 6), shas[8]])
   pending.splice(0).forEach((release) => release())
-  await vi.waitFor(() => expect(Object.keys(store.getState().catalogue?.images ?? {})).toHaveLength(8))
+  await vi.waitFor(() => expect([...store.getState().photos.keys()].sort()).toEqual(loaded))
   expect(publications).toBeLessThan(8)
-  expect(store.getState().catalogue?.images[images[0].path]).toBe(store.getState().catalogue?.images[images[7].path])
+  const photoOf = (index: number) => recipePhoto(store.getState(), store.getState().catalogue!.recipes.find(({ image }) => image?.path === images[index].path)!)
+  expect(photoOf(0)?.blob).toBeInstanceOf(Blob)
+  expect(photoOf(7)).toEqual(photoOf(0))
   unsubscribe()
   interests.forEach((cancel) => cancel())
 
   const reopened = open()
   expect(await reopened.sync()).toBe(true)
-  expect(Object.keys(reopened.getState().catalogue?.images ?? {})).toHaveLength(8)
+  expect([...reopened.getState().photos.keys()].sort()).toEqual(loaded)
   expect(source.readBlob).toHaveBeenCalledTimes(7)
 })
 
@@ -430,7 +434,7 @@ it('retains the cached catalogue and outbox on a REST 403 and retries after rese
   vi.stubGlobal('fetch', fetch)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.setSystemTime(now)
-  const open = () => new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'repo')), 'rate-retry', () => true, ala)
+  const open = () => new LibraryStore(Promise.resolve(new GitHubSource({ token: 'token', repo: 'owner/repo' })), 'rate-retry', () => true, ala)
   let stop = () => {}
   try {
     expect(await open().sync()).toBe(true)
@@ -466,7 +470,7 @@ it('retains the cached catalogue and outbox on a REST 403 and retries after rese
 it('publishes authError on a REST 401', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({}, { status: 401 })))
   try {
-    const store = new LibraryStore(Promise.resolve(new GitHubSource('bad', 'owner', 'repo')), 'rate-auth', () => true)
+    const store = new LibraryStore(Promise.resolve(new GitHubSource({ token: 'bad', repo: 'owner/repo' })), 'rate-auth', () => true)
     expect(await store.sync()).toBe(false)
     expect(store.getState().status.kind).toBe('authError')
   } finally {
@@ -494,7 +498,7 @@ it('reserves the REST budget for writes and resumes queued photos after reset', 
   vi.stubGlobal('fetch', fetch)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   vi.setSystemTime(now)
-  const store = new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'repo')), 'budget-photos', () => true, ala)
+  const store = new LibraryStore(Promise.resolve(new GitHubSource({ token: 'token', repo: 'owner/repo' })), 'budget-photos', () => true, ala)
   const stop = store.watch()
   const cancel = store.requestPhoto(image)
   try {
@@ -504,7 +508,7 @@ it('reserves the REST budget for writes and resumes queued photos after reset', 
     expect(store.getState().outbox.size).toBe(0)
     expect(fetch.mock.calls[2][1].headers.get('if-none-match')).toBe('"budget"')
     expect(fetch.mock.calls[3][1].method).toBe('PUT')
-    expect(store.getState().catalogue?.images[image.path]).toBeUndefined()
+    expect(store.getState().photos.size).toBe(0)
     await vi.advanceTimersByTimeAsync(until + 2999 - now)
     expect(fetch).toHaveBeenCalledTimes(4)
     await vi.advanceTimersByTimeAsync(1)
@@ -541,7 +545,7 @@ it('reuses a restored tree on 304 when switching from a member to an admin', asy
       b0: { oid: 'switch-ala', text: JSON.stringify({ ...userRecord, note: 'Admin' }) },
     } } }))
   vi.stubGlobal('fetch', fetch)
-  const source = () => Promise.resolve(new GitHubSource('token', 'owner', 'repo'))
+  const source = () => Promise.resolve(new GitHubSource({ token: 'token', repo: 'owner/repo' }))
   const member = (connection: Promise<LibrarySource>) => new LibraryStore(connection, 'switch-member', () => true, olek)
   try {
     expect(await member(source()).sync()).toBe(true)
@@ -589,7 +593,7 @@ it('fetches 250 uncached recipes in three queries with at most two in flight', a
     ])) } })
   })
   vi.stubGlobal('fetch', fetch)
-  const open = () => new LibraryStore(Promise.resolve(new GitHubSource('token', 'owner', 'recipes')), 'graphql-batch', () => true)
+  const open = () => new LibraryStore(Promise.resolve(new GitHubSource({ token: 'token', repo: 'owner/recipes' })), 'graphql-batch', () => true)
   try {
     expect(await open().sync()).toBe(true)
     visibleTree = tree
@@ -969,7 +973,6 @@ it('zachowuje niewysłane zmiany dla obu profili po wyczyszczeniu pamięci podr�
 })
 
 it('selects existing photo slots before and after loading the blob', async () => {
-  const { recipePhoto } = await import('./library-store')
   const image = { path: 'images/selector.webp', mime: 'image/webp', width: 1, height: 1 }
   const source = scopedSource({
     snapshot: async () => ({ files: { 'recipes/r1.json': 'selector-recipe', [image.path]: 'selector-photo' } }),

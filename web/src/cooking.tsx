@@ -4,13 +4,20 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useRef, useSyncExternalStore, useState, type PointerEvent } from 'react'
 import type { Recipe, TmSetting } from '../../shared/recipe'
 import { durationLabel, today } from './food'
-import { canEdit, LibraryStore } from './library-store'
+import { canEdit } from './library-state'
+import { LibraryStore } from './library-store'
+import { readLocal, writeLocal } from './local'
 import { servingsLabel } from './portions'
-import { Ingredients, Portions, readLocal, StepContent, TmSettingValues, useChecklist, usePortions } from './recipe-parts'
+import { record } from './profiles'
+import { Ingredients, Portions, StepContent, TmSettingValues, useChecklist, usePortions } from './recipe-parts'
 import { cookHref, recipeHref } from './router'
 import { Confirmation, PreviewBanner, StandIn } from './ui'
 
 interface KitchenTimer { id: string; end: number; label: string; alerted?: boolean }
+
+function isTimer(value: unknown): value is KitchenTimer {
+  return record(value) && typeof value.id === 'string' && typeof value.end === 'number' && typeof value.label === 'string'
+}
 
 const clockSeconds = new Intl.NumberFormat('pl', { minimumIntegerDigits: 2, maximumFractionDigits: 3 })
 
@@ -25,13 +32,16 @@ function countdown(end: number, now: number) {
 
 function useTimers(recipeId: Recipe['id']) {
   const key = 'przepisy:timers:' + recipeId
-  const [timers, setTimers] = useState<KitchenTimer[]>(() => readLocal(key, []))
+  const [timers, setTimers] = useState<KitchenTimer[]>(() => {
+    const saved = readLocal(key)
+    return Array.isArray(saved) ? saved.filter(isTimer) : []
+  })
   const [now, setNow] = useState(Date.now)
   const audio = useRef<AudioContext | null>(null)
   const current = useRef(timers)
   const write = useCallback((next: KitchenTimer[]) => {
     current.current = next
-    localStorage.setItem(key, JSON.stringify(next))
+    writeLocal(key, next)
     setTimers(next)
   }, [key])
   const unlockAudio = useCallback(() => {

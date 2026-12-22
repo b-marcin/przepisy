@@ -5,20 +5,19 @@ import { Fragment, useId, useMemo, useState } from 'react'
 import type { Recipe, Step, TmSetting } from '../../shared/recipe'
 import { CopyList } from './copy-list'
 import { detectDurations, durationLabel, matchesIngredient } from './food'
+import { readLocal, writeLocal } from './local'
 import { scaleRecipe, servingsLabel, stepAmount } from './portions'
 import { ingredientText } from './shopping'
 import { cn } from './ui'
 
-export function readLocal<T>(key: string, fallback: T): T {
-  try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback }
-  catch { return fallback }
-}
-
 export function useChecklist(id: Recipe['id']) {
   const key = 'przepisy:ingredients:' + id
-  const [checked, setChecked] = useState<string[]>(() => readLocal(key, []))
+  const [checked, setChecked] = useState<string[]>(() => {
+    const saved = readLocal(key)
+    return Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
+  })
   function write(next: string[]) {
-    localStorage.setItem(key, JSON.stringify(next))
+    writeLocal(key, next)
     setChecked(next)
   }
   return { checked, change: (id: string, value: boolean) =>
@@ -28,7 +27,7 @@ export function useChecklist(id: Recipe['id']) {
 const amountKey = (id: Recipe['id']) => 'przepisy:amount:' + id
 
 function readAmount(id: Recipe['id']) {
-  const saved = readLocal<unknown>(amountKey(id), null)
+  const saved = readLocal(amountKey(id))
   return typeof saved === 'number' && saved > 0 ? saved : null
 }
 
@@ -44,7 +43,7 @@ export function usePortions(recipe: Recipe) {
   const scaled = useMemo(() => scaleRecipe(recipe, amount), [recipe, amount])
   function write(next: number | null) {
     if (next === null || next === own) localStorage.removeItem(amountKey(recipe.id))
-    else localStorage.setItem(amountKey(recipe.id), JSON.stringify(next))
+    else writeLocal(amountKey(recipe.id), next)
     setChosen(next)
   }
   return { original: recipe, recipe: scaled, changed: scaled !== recipe, change: write, reset: () => write(null) }

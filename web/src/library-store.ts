@@ -1,144 +1,38 @@
 import { clear, delMany, get, getMany, keys, set, setMany, update } from 'idb-keyval'
-import type { ListId, Profile, ProfileChange, ProfileId, Recipe, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
-import { categoriesFile, parseCategories } from './categories'
+import type { ListId, ProfileChange, ProfileId, RecipeId, RecipeImage, RecipeList, UserData } from '../../shared/recipe'
+import { readCatalogue, withFile, type Catalogue } from './catalogue'
 import { blobKey, database } from './library-cache'
+import { canEdit, canManageProfiles, deviceProfile, listsFor, profilesFor, userFor, visibleProfiles, type LibraryState } from './library-state'
 import { Outbox, appendCooking, applyListOperations, applyUserChanges, type CookingEvent, type UserPatch, type Write } from './outbox'
-import { isUserData, parseRecipe } from './records'
 import { PhotoLoader } from './photo-loader'
+import { listPath, listTitle, newListId, newProfileId, profileFile, profileName, ProfileConflict, replayProfiles, userPath } from './profiles'
+import { planSend, type SendPlan } from './send-plan'
 import { HttpError, isAuthError, RateLimitError, type LibrarySource, type Snapshot, type TreeSnapshot } from './source'
-
-import { activeProfiles, applyProfileChanges, isListId, isRecipeId, listPath, listTitle, listWithTitle, newListId, newProfileId,
-  parseList, parseProfiles, profileFile, profileName, userPath, ProfileConflict, replayProfiles } from './profiles'
-
-export type SyncStatus =
-  | { kind: 'idle' }
-  | { kind: 'syncing' }
-  | { kind: 'synced'; at: number }
-  | { kind: 'pending' }
-  | { kind: 'offline'; since: number }
-  | { kind: 'rateLimited'; until: number }
-  | { kind: 'authError' }
-  | { kind: 'error'; message: string }
-
-interface Catalogue {
-  snapshot: Snapshot
-  recipes: Recipe[]
-  profiles: Profile[] | null
-  categories: ReturnType<typeof parseCategories>
-  users: Map<ProfileId, Record<string, UserData>>
-  lists: Map<ProfileId, RecipeList[]>
-  images: Record<string, Blob>
-  invalid: ReadonlySet<string>
-}
-
-interface LibraryState {
-  catalogue: Catalogue | null
-  deviceId: ProfileId | null
-  previewId: ProfileId | null
-  outbox: ReadonlyMap<string, Write>
-  saving: ReadonlySet<string>
-  saveError?: string
-  profileConflict?: string
-  listConflicts: ReadonlyMap<string, string>
-  status: SyncStatus
-}
 
 interface StoredLibrary {
   revision?: string
   snapshot: Snapshot | undefined
   treeSnapshot?: TreeSnapshot
-  treeWithCategories?: TreeSnapshot
+  /** Written by versions before the outbox had its own key. */
   outbox?: Map<string, Write>
 }
 
-type PendingAction =
-  | { path: string; write: Write; through?: string }
-  | { path: string; received: string }
-  | { path: string; conflict: string }
-
-function sameList(a: RecipeList, b: RecipeList) {
-  return a.id === b.id && a.title === b.title && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt &&
-    a.recipeIds.length === b.recipeIds.length && a.recipeIds.every((id, i) => id === b.recipeIds[i])
+/** One run of the sender. It ends when the store stops, pauses or gets a new session. */
+interface Session {
+  alive: () => boolean
+  /** Waits for a step of the run, and abandons the run if it ended in the meantime. */
+  live: <T>(work: Promise<T>) => Promise<T>
+  /** Paths already sent again after GitHub reported a newer version. */
+  retried: Set<string>
 }
+
+/** What a sent change leaves behind: the file's new version, if it still exists, and the records it replaced. */
+type Sent = { sha?: string; records: Partial<Catalogue> }
 
 const treePollIntervalMs = 30_000
 const retryDelayMs = 3_000
-const recipeFile = /^recipes\/[^/]+\.json$/
 const manageProfilesError = 'Tylko administrator może zarządzać osobami.'
-
-export function deviceProfile(state: LibraryState) {
-  return state.catalogue?.profiles?.find(({ id, archived }) => id === state.deviceId && !archived)
-}
-
-export function visibleProfiles(state: LibraryState) {
-  const own = deviceProfile(state)
-  if (own?.role !== 'admin') return own ? [own] : []
-  const active = activeProfiles(state.catalogue?.profiles ?? [])
-  if (!state.outbox.has(profileFile)) return active
-  const drafts = new Map(activeProfiles(profilesFor(state) ?? []).map(person => [person.id, person]))
-  const available = active.filter(person => drafts.has(person.id))
-  const visible = available.map(person => drafts.get(person.id)!)
-  // The conflict flag is transient. Check the names themselves even on an offline restart.
-  const names = new Set(visible.map(person => person.name.toLocaleLowerCase('pl')))
-  return names.size === visible.length ? visible : available
-}
-
-export function viewingProfile(state: LibraryState) {
-  return visibleProfiles(state).find(({ id }) => id === (state.previewId ?? state.deviceId)) ?? deviceProfile(state)
-}
-
-export function canEdit(state: LibraryState, profile = viewingProfile(state)?.id) {
-  const own = deviceProfile(state)
-  return !!own && own.id === profile && viewingProfile(state)?.id === own.id
-}
-
-export function canManageProfiles(state: LibraryState) {
-  return deviceProfile(state)?.role === 'admin' && canEdit(state)
-}
-
-export function profilesFor(state: LibraryState) {
-  const profiles = state.catalogue?.profiles
-  const pending = state.outbox.get(profileFile)
-  return profiles && pending?.kind === 'profiles'
-    ? applyProfileChanges({ schema: 1, profiles }, pending.changes).profiles : profiles
-}
-
-export function pendingUser(state: LibraryState, id: RecipeId) {
-  const profile = viewingProfile(state)
-  const pending = profile && state.outbox.get(userPath(profile.id, id))
-  return pending?.kind === 'user' ? pending.data : undefined
-}
-
-export function userFor(state: LibraryState, id: RecipeId, profile = viewingProfile(state)?.id): UserData {
-  const pending = profile && state.outbox.get(userPath(profile, id))
-  const saved = profile && state.catalogue?.users.get(profile)?.[id]
-  return (pending?.kind === 'user' ? applyUserChanges(saved, pending) : saved) ?? {
-    schema: 1, id, favorite: false, rating: null, note: '', cookedOn: [], updatedAt: '',
-  }
-}
-
-export function recipePhoto({ catalogue }: LibraryState, { image }: Recipe): { blob?: Blob } | undefined {
-  if (!image || !catalogue?.snapshot[image.path]) return undefined
-  return { blob: catalogue.images[image.path] }
-}
-
-export function listsFor(state: LibraryState, profile = viewingProfile(state)?.id): RecipeList[] {
-  if (!profile) return []
-  const lists = new Map(state.catalogue?.lists.get(profile)?.map((list) => [list.id, list]))
-  const prefix = 'profiles/' + profile + '/lists/'
-  for (const [path, pending] of state.outbox) {
-    if (!path.startsWith(prefix)) continue
-    if (pending.kind === 'list') {
-      const saved = lists.get(pending.data.id)
-      lists.set(pending.data.id, saved ? applyListOperations(saved, pending) : pending.data)
-    }
-    if (pending.kind === 'delete' && !state.listConflicts.has(path)) {
-      const id = path.slice(prefix.length, -5)
-      if (isListId(id)) lists.delete(id)
-    }
-  }
-  return [...lists.values()].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-}
+const noConflicts: SendPlan = { conflicts: new Map() }
 
 export class LibraryStore {
   private state: LibraryState
@@ -163,16 +57,14 @@ export class LibraryStore {
     deviceId: ProfileId | null = null,
   ) {
     this.pending = new Outbox(namespace)
-    this.state = { catalogue: null, deviceId, previewId: null, outbox: new Map(), saving: new Set(), listConflicts: new Map(), status: { kind: 'idle' } }
+    this.state = { catalogue: null, photos: new Map(), deviceId, previewId: null, outbox: new Map(), saving: new Set(), listConflicts: new Map(), status: { kind: 'idle' } }
     this.photos = new PhotoLoader({
       source,
       canFetch: () => this.running() && !this.active && this.limitedUntil === undefined && this.online(),
-      catalogue: () => this.paused || this.stopped ? null : this.state.catalogue,
+      snapshot: () => this.running() ? this.state.catalogue?.snapshot : undefined,
+      photos: () => this.state.photos,
       onRateLimit: (error) => this.failed(error),
-      publish: (images) => {
-        const { catalogue } = this.state
-        if (catalogue) this.publish({ catalogue: { ...catalogue, images: { ...catalogue.images, ...images } } })
-      },
+      publish: (photos) => this.publish({ photos: new Map([...this.state.photos, ...photos]) }),
     })
   }
 
@@ -207,63 +99,10 @@ export class LibraryStore {
     return values
   }
 
-  private async readCatalogue(snapshot: Snapshot, allowFetch: boolean): Promise<Catalogue> {
-    const invalid = new Set<string>()
-    const previous = this.state.catalogue
-    const profileSha = snapshot[profileFile]
-    const categorySha = snapshot[categoriesFile]
-    const files = Object.entries(snapshot)
-    const recipeFiles = files.filter(([path]) => recipeFile.test(path))
-    const unchanged = previous && recipeFiles.length === previous.recipes.length &&
-      recipeFiles.every(([path, sha]) => previous.snapshot[path] === sha)
-    const core = await this.readJson([
-      ...[profileSha, categorySha].filter(Boolean),
-      ...(unchanged ? [] : recipeFiles.map(([, sha]) => sha)),
-    ], allowFetch)
-    const profiles = parseProfiles(core.get(profileSha))?.profiles ?? null
-    const categories = previous && previous.snapshot[categoriesFile] === categorySha
-      ? previous.categories : parseCategories(core.get(categorySha))
-    const recipes = unchanged ? previous.recipes : recipeFiles.flatMap(([path, sha]) => {
-      const recipe = parseRecipe(core.get(sha), path)
-      if (!recipe) invalid.add(path)
-      return recipe ?? []
-    })
-    const active = activeProfiles(profiles ?? [])
-    const own = active.find(({ id }) => id === this.state.deviceId)
-    const allowed = new Map((own?.role === 'admin' ? active : own ? [own] : []).map(({ id }) => [
-      'profiles/' + id + '/', id,
-    ]))
-    const scoped: Snapshot = {}
-    const users = new Map<ProfileId, Record<string, UserData>>()
-    const lists = new Map<ProfileId, RecipeList[]>()
-    const reads = []
-    for (const [path, sha] of files) {
-      if (path === profileFile || path === categoriesFile || path.startsWith('images/') || recipeFile.test(path)) scoped[path] = sha
-      const match = /^(profiles\/[^/]+\/)(user|lists)\/([^/]+)\.json$/.exec(path)
-      const profile = match && allowed.get(match[1])
-      if (!match || !profile) continue
-      const [, , folder, id] = match
-      if (folder === 'user' ? !isRecipeId(id) : !isListId(id)) continue
-      scoped[path] = sha
-      reads.push({ path, sha, profile, folder, id })
-    }
-    const values = await this.readJson(reads.map(read => read.sha), allowFetch)
-    for (const { path, sha, profile, folder, id } of reads) {
-      const value = values.get(sha)
-      if (folder === 'user') {
-        if (!isUserData(value, id)) { invalid.add(path); continue }
-        const data = users.get(profile) ?? {}
-        data[id] = value
-        users.set(profile, data)
-      } else {
-        const list = parseList(value)
-        if (list?.id !== id) { invalid.add(path); continue }
-        const entries = lists.get(profile) ?? []
-        entries.push(list)
-        lists.set(profile, entries)
-      }
-    }
-    return { snapshot: scoped, profiles, recipes, categories, users, lists, images: {}, invalid }
+  private async load(snapshot: Snapshot, allowFetch: boolean) {
+    const { deviceId, catalogue: previous } = this.state
+    const catalogue = await readCatalogue(snapshot, { deviceId, previous, readJson: (shas) => this.readJson(shas, allowFetch) })
+    return { catalogue, photos: await this.photos.cached(catalogue.recipes, catalogue.snapshot) }
   }
 
   requestPhoto(image: RecipeImage): () => void {
@@ -277,12 +116,9 @@ export class LibraryStore {
     this.publishPending()
     if (!saved || (this.state.catalogue && saved.revision === this.cacheRevision)) return
     this.cacheRevision = saved.revision
-    const legacyTree = saved.treeWithCategories
-    this.tree = saved.treeSnapshot ?? (legacyTree && { files: legacyTree.files })
-    const catalogue = saved.snapshot && await this.readCatalogue(saved.snapshot, false).catch(() => null)
-    if (!catalogue) return
-    await this.photos.readCachedImages(catalogue)
-    this.publish({ catalogue })
+    this.tree = saved.treeSnapshot
+    const loaded = saved.snapshot && await this.load(saved.snapshot, false).catch(() => null)
+    if (loaded) this.publish(loaded)
   }
 
   private async persist(catalogue = this.state.catalogue, tree = this.tree) {
@@ -488,7 +324,7 @@ export class LibraryStore {
     }
     if (!this.active) {
       const generation = this.generation
-      const run = () => this.refreshPending(generation)
+      const run = () => this.run(generation)
       const task = navigator.locks ? navigator.locks.request('przepisy:sync:' + this.namespace, run) : run()
       this.active = task.finally(() => {
         this.active = undefined
@@ -499,214 +335,173 @@ export class LibraryStore {
     return this.active
   }
 
-  private nextWrite(profile = this.state.deviceId, blocked = new Set<string>()): PendingAction | undefined {
-    if (!this.running() || !profile || !canEdit(this.state, profile)) return undefined
-    const lists = this.state.catalogue?.lists.get(profile) ?? []
-    const waiting = new Map<string, string>()
-    let ready: PendingAction | undefined
-    let duplicate: PendingAction | undefined
-    for (const [path, write] of this.state.outbox) {
-      if (blocked.has(path) || this.state.saving.has(path)) continue
-      if (write.kind === 'profiles' && !canManageProfiles(this.state)) continue
-      if (write.kind === 'list') {
-        const { id, title } = write.data
-        const saved = !write.operations && lists.find(list => list.id === id)
-        if (saved) {
-          // A lost response may concern a creation followed by more local edits.
-          for (const version of this.pending.listRevisions(path)) {
-            if (sameList(saved, version.write.data)) return { path, received: version.revision }
-          }
-          return { path, conflict: 'Lista „' + title + '” ma inną wersję na innym urządzeniu. Zachowano lokalną kopię.' }
-        }
-        if (!write.operations || write.operations.some(op => 'title' in op)) {
-          const owner = listWithTitle(title, lists, id)
-          if (owner) {
-            waiting.set(path, listPath(profile, owner.id))
-            duplicate ??= { path, conflict: 'Lista „' + title + '” już istnieje. Zmień nazwę lokalnej listy.' }
-            continue
-          }
-          // A later list may reuse the temporary name needed to complete a swap.
-          ready ??= { path, write }
-          continue
-        }
-      }
-      return { path, write }
+  private async run(generation: number): Promise<boolean> {
+    const alive = () => this.running() && this.generation === generation
+    const session: Session = {
+      alive, retried: new Set(),
+      async live(work) {
+        const result = await work
+        if (!alive()) throw new Error('Synchronizacja została przerwana.')
+        return result
+      },
     }
-
-    // Break a cycle with an intermediate name the user actually chose.
-    for (const [path, owner] of waiting) {
-      const seen = new Set<string>()
-      let next: string | undefined = owner
-      while (next && next !== path && !seen.has(next)) {
-        seen.add(next)
-        next = waiting.get(next)
-      }
-      if (next !== path) continue
-      for (const { revision, write } of this.pending.listRevisions(path)) {
-        if (write.operations?.some(op => 'title' in op) && !listWithTitle(write.data.title, lists)) {
-          return { path, write, through: revision }
-        }
-      }
-    }
-    return ready ?? duplicate
-  }
-
-  private async refreshPending(generation: number, retried = new Set<string>()): Promise<boolean> {
-    const currentSession = () => this.running() && this.generation === generation
     try {
-      await this.hydrate()
-      if (!currentSession()) return false
-      if (!this.online()) throw new TypeError('Offline')
-      this.publish({ status: { kind: 'syncing' } })
-      const source = await this.source
-      if (!currentSession()) return false
-      // Only a read-only refresh may reuse the polling interval. Confirm the
-      // active profile and file versions for the revisions about to be sent.
-      const checked = new Map([...this.state.outbox.keys()].map(path => [path, this.pending.revision(path)]))
-      const previous = this.tree
-      const refreshTree = !previous || checked.size > 0 || Date.now() - this.lastTreePoll >= treePollIntervalMs
-      if (refreshTree) this.lastTreePoll = -Infinity
-      const tree = refreshTree ? await source.snapshot(previous) : previous
-      if (!currentSession()) return false
-      const catalogue = await this.readCatalogue(tree.files, true)
-      await this.photos.readCachedImages(catalogue)
-      if (!currentSession()) return false
-      const profile = this.state.deviceId
-      const listConflicts = new Map<string, string>()
-      if (profile && catalogue.profiles?.some(person => person.id === profile && !person.archived)) {
-        for (const [path, write] of this.state.outbox) {
-          const sha = catalogue.snapshot[path]
-          if (write.kind === 'list' && write.operations && !sha) {
-            listConflicts.set(path, 'Lista „' + write.data.title + '” została usunięta na innym urządzeniu. Zachowano lokalną kopię.')
-          } else if (write.kind === 'delete' && sha && sha !== write.sha) {
-            const list = catalogue.lists.get(profile)?.find(item => listPath(profile, item.id) === path)
-            listConflicts.set(path, 'Lista „' + (list?.title ?? path) + '” zmieniła się na innym urządzeniu. Nie usunięto jej.')
-          }
-        }
+      for (;;) {
+        const result = await this.pass(session)
+        if (result !== 'again') return result
       }
-      this.publish({ catalogue, listConflicts: new Map(listConflicts) })
-      // Reuse a poll only once its catalogue is available offline.
-      if (previous !== tree) await this.persist(catalogue, tree)
-      this.tree = tree
-      if (refreshTree) this.lastTreePoll = Date.now()
-      const blocked = new Set([...catalogue.invalid, ...listConflicts.keys()].filter(path => this.state.outbox.has(path)))
-      while (profile && currentSession()) {
-        await this.pending.settle()
-        if (!currentSession()) return false
-        if (!this.online()) throw new TypeError('Offline')
-        const pending = this.nextWrite(profile, blocked)
-        if (!pending) break
-        const { path } = pending
-        const revision = this.pending.revision(path)
-        if (!revision) break
-        if (checked.get(path) !== revision) return this.refreshPending(generation, retried)
-        if ('conflict' in pending) {
-          blocked.add(path)
-          listConflicts.set(path, pending.conflict)
-          this.publish({ listConflicts: new Map(listConflicts) })
-          continue
-        }
-        if ('received' in pending) {
-          // The matching remote snapshot is already durable. Keep later revisions queued.
-          await this.pending.acknowledge(path, pending.received)
-          if (!currentSession()) return false
-          this.publishPending()
-          continue
-        }
-        const { write } = pending
-        const current = this.state.catalogue ?? catalogue
-        const updated: Catalogue = { ...current, snapshot: { ...current.snapshot } }
-        const files: Snapshot = { ...this.tree.files }
-        if (write.kind === 'profiles') {
-          let result
-          try {
-            result = await source.updateProfiles((file) => {
-              if (!currentSession() || !canManageProfiles(this.state) ||
-                  !file.profiles.some(person => person.id === profile && !person.archived && person.role === 'admin')) {
-                throw new Error(manageProfilesError)
-              }
-              return replayProfiles(file, write.changes)
-            })
-          } catch (error) {
-            if (!(error instanceof ProfileConflict)) throw error
-            blocked.add(path)
-            this.publish({ profileConflict: error.message })
-            continue
-          }
-          this.publish({ profileConflict: undefined })
-          const { sha, file } = result
-          files[profileFile] = updated.snapshot[profileFile] = sha
-          updated.profiles = file.profiles
-          await set(blobKey(sha), file, database)
-        } else {
-          try {
-            await this.sendChange(source, profile, path, write, current, updated, files)
-          } catch (error) {
-            if (!currentSession() || !(error instanceof HttpError) || retried.has(path) ||
-                !([409, 422].includes(error.status) || error.status === 404 && write.kind === 'delete')) throw error
-            retried.add(path)
-            return this.refreshPending(generation, retried)
-          }
-        }
-        if (!currentSession()) return false
-        this.tree = { files }
-        // A crash between these transactions may replay an edit. It must
-        // never leave the old snapshot as the only copy available offline.
-        await this.persist(updated)
-        if (!currentSession()) return false
-        await this.pending.acknowledge(path, pending.through ?? revision)
-        if (!currentSession()) return false
-        this.publishPending({ catalogue: updated })
-        if (write.kind === 'profiles') {
-          const scoped = await this.readCatalogue(files, true)
-          await this.photos.readCachedImages(scoped)
-          if (!currentSession()) return false
-          this.publish({ catalogue: scoped })
-          await this.persist()
-        }
-      }
-      if (!currentSession() || this.limitedUntil !== undefined) return false
-      if (blocked.size) {
-        this.failed(new Error(this.state.profileConflict ?? (listConflicts.size
-          ? 'Lokalne zmiany list wymagają decyzji.' : 'Nieprawidłowy plik: ' + [...blocked].join(', '))))
-        return false
-      }
-      this.photos.retryFailed()
-      this.offlineSince = undefined
-      this.publish({ status: this.state.outbox.size ? { kind: 'pending' } : { kind: 'synced', at: Date.now() } })
-      await this.pending.settle()
-      if (!currentSession()) return false
-      return this.nextWrite() ? this.refreshPending(generation) : !this.state.outbox.size
     } catch (error) {
-      if (currentSession()) this.failed(error)
+      if (alive()) this.failed(error)
       return false
     }
   }
 
-  private async sendChange(source: LibrarySource, profile: ProfileId, path: string,
-    write: Exclude<Write, { kind: 'profiles' }>, current: Catalogue, updated: Catalogue, files: Snapshot) {
-    if (write.kind === 'delete') {
-      if (write.sha && current.snapshot[path] === write.sha) await source.delete(path, write.sha)
-      delete updated.snapshot[path]
-      delete files[path]
-      updated.lists = new Map(current.lists).set(profile,
-        (current.lists.get(profile) ?? []).filter(({ id }) => listPath(profile, id) !== path))
-      return
+  /** Refreshes the library, then sends every change it can. New edits and rejected versions need another pass. */
+  private async pass({ alive, live, retried }: Session): Promise<boolean | 'again'> {
+    await live(this.hydrate())
+    if (!this.online()) throw new TypeError('Offline')
+    this.publish({ status: { kind: 'syncing' } })
+    const source = await live(this.source)
+    // Send only the revisions known before the refresh, which confirms the active profile and the file versions for them.
+    const checked = new Map([...this.state.outbox.keys()].map(path => [path, this.pending.revision(path)]))
+    let catalogue = await this.pull(source, live, checked.size > 0)
+    let profileConflict: string | undefined
+
+    for (;;) {
+      await live(this.pending.settle())
+      if (!this.online()) throw new TypeError('Offline')
+      const { next, conflicts } = this.plan(catalogue, !!profileConflict)
+      this.publish({ listConflicts: conflicts })
+      if (!next) break
+      const { path } = next
+      const revision = this.pending.revision(path)
+      if (checked.get(path) !== revision || !revision) return 'again'
+      if ('received' in next) {
+        // The matching remote snapshot is already durable. Keep later revisions queued.
+        await live(this.pending.acknowledge(path, next.received, catalogue.snapshot[path]))
+        this.publishPending()
+        continue
+      }
+
+      const { write, through = revision } = next
+      let sent: Sent
+      try {
+        sent = await live(this.send(source, path, write, catalogue, alive))
+      } catch (error) {
+        if (!alive()) throw error
+        if (error instanceof ProfileConflict) {
+          profileConflict = error.message
+          this.publish({ profileConflict })
+          continue
+        }
+        const outdated = error instanceof HttpError && write.kind !== 'profiles' &&
+          ([409, 422].includes(error.status) || error.status === 404 && write.kind === 'delete')
+        if (!outdated || retried.has(path)) throw error
+        retried.add(path)
+        return 'again'
+      }
+      this.tree = { files: withFile(this.tree?.files ?? {}, path, sent.sha) }
+      catalogue = { ...catalogue, ...sent.records, snapshot: withFile(catalogue.snapshot, path, sent.sha) }
+      // A crash between these transactions may replay an edit. It must
+      // never leave the old snapshot as the only copy available offline.
+      await live(this.persist(catalogue))
+      await live(this.pending.acknowledge(path, through, sent.sha))
+      this.publishPending({ catalogue })
+      if (write.kind === 'profiles') {
+        // The new roles and archived profiles decide which files this device may read.
+        const loaded = await live(this.load(this.tree.files, true))
+        catalogue = loaded.catalogue
+        this.publish({ ...loaded, profileConflict: undefined })
+        await live(this.persist())
+      }
     }
 
-    const lists = current.lists.get(profile) ?? []
-    const list = write.kind === 'list' ? lists.find(item => item.id === write.data.id) : undefined
-    const data = write.kind === 'user'
-      ? applyUserChanges(current.users.get(profile)?.[write.data.id], write)
-      : list ? applyListOperations(list, write) : write.data
-    const sha = await source.write(path, data, current.snapshot[path])
-    files[path] = updated.snapshot[path] = sha
-    if ('favorite' in data) {
-      updated.users = new Map(current.users).set(profile, { ...current.users.get(profile), [data.id]: data })
-    } else {
-      updated.lists = new Map(current.lists).set(profile, [...lists.filter(item => item.id !== data.id), data])
+    if (this.limitedUntil !== undefined) return false
+    const { listConflicts, outbox } = this.state
+    const invalid = [...catalogue.invalid].filter(path => outbox.has(path))
+    const problem = profileConflict ?? (listConflicts.size ? 'Lokalne zmiany list wymagają decyzji.'
+      : invalid.length ? 'Nieprawidłowy plik: ' + invalid.join(', ') : undefined)
+    if (problem) throw new Error(problem)
+    this.photos.retryFailed()
+    this.offlineSince = undefined
+    this.publish({ status: outbox.size ? { kind: 'pending' } : { kind: 'synced', at: Date.now() } })
+    await live(this.pending.settle())
+    const late = this.plan(catalogue)
+    if (late.next || late.conflicts.size) {
+      retried.clear()
+      return 'again'
     }
+    return !this.state.outbox.size
+  }
+
+  /** Brings the catalogue up to date. Only a read-only refresh may reuse the polling interval. */
+  private async pull(source: LibrarySource, live: Session['live'], fresh: boolean) {
+    const previous = this.tree
+    const poll = !previous || fresh || Date.now() - this.lastTreePoll >= treePollIntervalMs
+    if (poll) this.lastTreePoll = -Infinity
+    const tree = poll ? await live(source.snapshot(previous)) : previous
+    const loaded = await live(this.load(tree.files, true))
+    this.publish({ ...loaded, listConflicts: this.plan(loaded.catalogue).conflicts })
+    // Reuse a poll only once its catalogue is available offline.
+    if (previous !== tree) await live(this.persist(loaded.catalogue, tree))
+    this.tree = tree
+    if (poll) this.lastTreePoll = Date.now()
+    return loaded.catalogue
+  }
+
+  private plan(catalogue: Catalogue, holdProfiles = false): SendPlan {
+    const state = { ...this.state, catalogue }
+    const own = deviceProfile(state)
+    if (!own) return noConflicts
+    const editable = canEdit(state)
+    return planSend(state.outbox, catalogue, own.id, {
+      sendable: (path) => editable && !state.saving.has(path) &&
+        (path !== profileFile || !holdProfiles && canManageProfiles(state)),
+      versions: (path) => this.pending.listRevisions(path),
+    })
+  }
+
+  private async send(source: LibrarySource, path: string, write: Write, catalogue: Catalogue, alive: Session['alive']): Promise<Sent> {
+    const { users, lists, snapshot } = catalogue
+    const profile = this.state.deviceId
+    if (!profile) throw new Error('Urządzenie nie ma profilu.')
+    const ownLists = lists.get(profile) ?? []
+    const otherLists = ownLists.filter(({ id }) => listPath(profile, id) !== path)
+    switch (write.kind) {
+      case 'profiles': {
+        const { sha, file } = await source.updateProfiles((file) => {
+          if (!alive() || !canManageProfiles(this.state) ||
+              !file.profiles.some(person => person.id === profile && !person.archived && person.role === 'admin')) {
+            throw new Error(manageProfilesError)
+          }
+          return replayProfiles(file, write.changes)
+        })
+        await set(blobKey(sha), file, database)
+        return { sha, records: { profiles: file.profiles } }
+      }
+      case 'delete': {
+        if (write.sha && snapshot[path] === write.sha) await source.delete(path, write.sha)
+        return { records: { lists: new Map(lists).set(profile, otherLists) } }
+      }
+      case 'user': {
+        const own = users.get(profile)
+        const data = applyUserChanges(own?.[write.data.id], write)
+        const sha = await this.upload(source, path, data, snapshot[path])
+        return { sha, records: { users: new Map(users).set(profile, { ...own, [data.id]: data }) } }
+      }
+      case 'list': {
+        const saved = ownLists.find(({ id }) => id === write.data.id)
+        const data = saved ? applyListOperations(saved, write) : write.data
+        const sha = await this.upload(source, path, data, snapshot[path])
+        return { sha, records: { lists: new Map(lists).set(profile, [...otherLists, data]) } }
+      }
+    }
+  }
+
+  private async upload(source: LibrarySource, path: string, data: UserData | RecipeList, previous?: string) {
+    const sha = await source.write(path, data, previous)
     await set(blobKey(sha), data, database)
+    return sha
   }
 
   private stopFetching() {
@@ -731,6 +526,7 @@ export class LibraryStore {
       if (!preserveOutbox) this.cacheRevision = undefined
       this.publish({
         catalogue: null,
+        photos: new Map(),
         listConflicts: new Map(),
         status: { kind: 'idle' },
         outbox: preserveOutbox ? this.state.outbox : new Map(),

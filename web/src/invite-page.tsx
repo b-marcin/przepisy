@@ -11,9 +11,7 @@ const revokedLink = 'Ten link wygasł lub dostęp został odebrany. Poproś o no
 const offline = 'Brak połączenia z internetem. Otwórz link ponownie, gdy będziesz online.'
 
 async function verifyInvite(invite: Invite): Promise<Profile | undefined> {
-  const [owner, repo] = invite.repo.split('/')
-  const source = new GitHubSource(invite.token, owner, repo)
-  const file = await source.inviteProfiles()
+  const file = await new GitHubSource(invite).inviteProfiles()
   return file?.profiles.find(({ id, role, archived }) => id === invite.profile && role === 'member' && !archived)
 }
 

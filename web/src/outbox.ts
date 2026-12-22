@@ -52,7 +52,7 @@ export function applyUserChanges(base: UserData | undefined, write: Extract<Writ
 }
 
 type ListOperation = { title: string; recipeIds?: RecipeList['recipeIds'] } | { recipe: UserData['id']; included: boolean }
-type ListWrite = Extract<Write, { kind: 'list' }>
+export type ListWrite = Extract<Write, { kind: 'list' }>
 
 export function applyListOperations(base: ListWrite['data'], write: ListWrite) {
   if (!write.operations) return write.data
@@ -131,7 +131,7 @@ export class Outbox {
   revision(path: string) { return this.committed.get(path)?.at(-1)?.revision }
 
   // Each prefix is a version that the sender could have submitted before the next edit.
-  *listRevisions(path: string) {
+  *listRevisions(path: string): Generator<{ revision: string; write: ListWrite }> {
     let combined: Write | undefined
     for (const { revision, write } of this.committed.get(path) ?? []) {
       if (write.kind !== 'list') return
@@ -140,13 +140,16 @@ export class Outbox {
     }
   }
 
-  acknowledge(path: string, revision: string) {
+  /** Drops the revisions up to `revision`. `sha` is the version they produced, which a deletion queued in the meantime refers to. */
+  acknowledge(path: string, revision: string, sha?: string) {
     return this.run(() => this.change(queue => {
       const entries = queue.get(path) ?? []
       const index = entries.findIndex(item => item.revision === revision)
       if (index < 0) return
-      if (index === entries.length - 1) queue.delete(path)
-      else queue.set(path, entries.slice(index + 1))
+      const later = entries.slice(index + 1)
+      if (!later.length) queue.delete(path)
+      else queue.set(path, later.map(entry =>
+        sha && entry.write.kind === 'delete' ? { ...entry, write: { kind: 'delete', sha } } : entry))
     }))
   }
 }
