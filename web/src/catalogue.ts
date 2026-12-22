@@ -35,7 +35,7 @@ export async function readCatalogue(snapshot: Snapshot, { deviceId, previous, re
   const files = Object.entries(snapshot)
   const recipeFiles = files.filter(([path]) => recipeFile.test(path))
   const unchanged = previous && recipeFiles.length === previous.recipes.length &&
-    recipeFiles.every(([path, sha]) => previous.snapshot[path] === sha)
+    recipeFiles.every(([path, sha]) => previous.snapshot[path] === sha && !previous.invalid.has(path))
   const core = await readJson([
     ...[profileSha, categorySha].filter(Boolean),
     ...(unchanged ? [] : recipeFiles.map(([, sha]) => sha)),

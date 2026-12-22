@@ -57,5 +57,6 @@ export function isUserData(value: unknown, id: string): value is UserData {
     typeof value.favorite === 'boolean' && text(value.note) && date(value.updatedAt) &&
     (value.rating === null || typeof value.rating === 'number' && [1, 2, 3, 4, 5].includes(value.rating)) &&
     (value.cookingEventIds === undefined || all(value.cookingEventIds, text)) &&
-    all(value.cookedOn, entry => typeof entry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry) && date(entry))
+    all(value.cookedOn, entry => typeof entry === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry) &&
+      date(entry) && new Date(entry).toISOString().slice(0, 10) === entry)
 }

@@ -5,7 +5,7 @@ import type { ListId, ProfilesFile, RecipeId, RecipeList, UserData } from '../..
 import { listsFor, profilesFor, recipePhoto, userFor, visibleProfiles } from './library-state'
 import { LibraryStore } from './library-store'
 import { listPath, profileFile, requireProfiles, userPath } from './profiles'
-import { GitHubSource, HttpError, type LibrarySource } from './source'
+import { GitHubSource, HttpError, RateLimitError, type LibrarySource } from './source'
 
 import fixture from '../../fixtures/data/recipes/r900001.json?raw'
 
@@ -57,6 +57,21 @@ function repository() {
     },
   }
 }
+
+it('drops deleted recipes even when a malformed file remains in the snapshot', async () => {
+  const repo = repository(), store = repo.open()
+  const good = 'recipes/r900001.json', bad = 'recipes/r2.json'
+  repo.save(good, JSON.parse(fixture))
+  repo.save(bad, { id: 'r2' })
+  await store.sync()
+  expect(store.getState().catalogue?.recipes).toHaveLength(1)
+  delete repo.files[good]
+  // A local edit forces a fresh tree inside the polling interval.
+  await store.edit(recipe, { favorite: true })
+  expect(await store.sync()).toBe(true)
+  expect(store.getState().catalogue?.recipes).toEqual([])
+  expect(store.getState().catalogue?.invalid).toEqual(new Set([bad]))
+})
 
 it('keeps the library offline after retrying a failed download of the first snapshot', async () => {
   const repo = repository(), store = repo.open()
@@ -254,6 +269,26 @@ it('keeps a changed list when reconnecting with a stale deletion', async () => {
   await reopened.discardListConflict(lunch)
   await reopened.sync()
   expect(listsFor(reopened.getState())[0].title).toBe('Changed')
+})
+
+it('keeps a changed list visible after reopening a deletion conflict offline', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  await store.deleteList(admin.id, listId)
+  repo.save(lunch, { ...list, title: 'Changed' })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(listsFor(store.getState())[0].title).toBe('Changed')
+
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(listsFor(reopened.getState()).map(entry => entry.title)).toEqual(['Changed'])
+  expect(reopened.getState().listConflicts.has(lunch)).toBe(true)
+  await reopened.discardListConflict(lunch)
+  expect(reopened.getState().outbox.size).toBe(0)
+  expect(repo.source.delete).not.toHaveBeenCalled()
 })
 
 it('does not restore a remotely deleted list, and sends independent notes', async () => {
@@ -490,6 +525,32 @@ it.each(['edited', 'created'])('deletes a list while the version %s on this devi
   expect(listsFor(store.getState()).some(entry => entry.id === id)).toBe(false)
 })
 
+it.each(['edited', 'created'])('recovers a queued deletion if the response to the %s list was lost', async kind => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  let loseResponse!: () => void
+  const response = new Promise<string>((_, reject) => { loseResponse = () => reject(new TypeError('Response lost')) })
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    return response
+  })
+  let id = listId
+  if (kind === 'created') id = (await store.saveList(admin.id, { title: 'New' })).id!
+  else await store.setListRecipe(admin.id, id, recipe, true)
+  const path = listPath(admin.id, id)
+  await vi.waitFor(() => expect(repo.source.write).toHaveBeenCalledOnce())
+  const committed = repo.files[path]
+  await store.deleteList(admin.id, id)
+  const syncing = store.sync()
+  loseResponse()
+  expect(await syncing).toBe(false)
+  const reopened = repo.open()
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.source.delete).toHaveBeenCalledExactlyOnceWith(path, committed)
+  expect(repo.files[path]).toBeUndefined()
+  expect(reopened.getState().outbox.size).toBe(0)
+})
+
 it('still protects a list another device changed after this device sent its edit', async () => {
   const repo = repository(), store = repo.open()
   await store.sync()
@@ -506,6 +567,34 @@ it('still protects a list another device changed after this device sent its edit
   expect(await store.sync()).toBe(false)
   expect(repo.source.delete).not.toHaveBeenCalled()
   expect(store.getState().listConflicts.has(lunch)).toBe(true)
+})
+
+it('holds edits when a photo hits the rate limit during the pre-upload refresh', async () => {
+  const repo = repository(), store = repo.open()
+  const image = { path: 'images/r1.png', mime: 'image/png', width: null, height: null }
+  repo.save(image.path, 'photo')
+  const stop = store.watch()
+  try {
+    await store.sync()
+    let throttle!: () => void
+    const read = vi.spyOn(repo.source, 'readBlob').mockImplementationOnce(() => new Promise((_, reject) => {
+      throttle = () => reject(new RateLimitError(Date.now() + 60_000))
+    }))
+    store.requestPhoto(image)
+    await vi.waitFor(() => expect(read).toHaveBeenCalledOnce())
+    repo.source.snapshot.mockImplementationOnce(async () => {
+      throttle()
+      await vi.waitFor(() => expect(store.getState().status.kind).toBe('rateLimited'))
+      return { files: { ...repo.files } }
+    })
+    await store.edit(recipe, { note: 'Still local' })
+    expect(await store.sync()).toBe(false)
+    expect(store.getState().status.kind).toBe('rateLimited')
+    expect(repo.source.write).not.toHaveBeenCalled()
+    expect(store.getState().outbox.has(notePath)).toBe(true)
+  } finally {
+    stop()
+  }
 })
 
 it('keeps a photo that arrives while a change is being sent', async () => {

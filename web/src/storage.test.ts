@@ -7,10 +7,13 @@ import { expect, it, vi } from 'vitest'
 import type { Recipe } from '../../shared/recipe'
 import fixture from '../../fixtures/data/recipes/r900001.json?raw'
 import { database } from './library-cache'
+import { Library } from './library'
+import { emptyFilters, updateView } from './library-filter'
 import { userFor } from './library-state'
 import { LibraryStore } from './library-store'
 import { newProfileId, userPath } from './profiles'
 import { RecipePage } from './recipe-page'
+import { RecipePhoto } from './ui'
 import type { LibrarySource } from './source'
 import type { Write } from './outbox'
 
@@ -84,6 +87,46 @@ it('keeps the failed draft editable and retries it on disk', async () => {
   }
 })
 
+it('falls back to the initial when a downloaded photo cannot be decoded', async () => {
+  const image = { path: 'images/r900001.jpg', mime: 'image/jpeg', width: null, height: null }
+  const { open } = setup('broken-photo', { [image.path]: '' })
+  const store = open()
+  await store.sync()
+  const state = store.getState()
+  const photos = new Map([[state.catalogue!.snapshot[image.path], new Blob(['broken'])]])
+  vi.spyOn(store, 'getState').mockReturnValue({ ...state, photos })
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:broken' }
+    static revokeObjectURL() {}
+  })
+  const page = render(createElement(RecipePhoto, { recipe: { ...recipe, image }, store }))
+  try {
+    fireEvent.error(page.container.querySelector('img')!)
+    expect(page.container.querySelector('img')).toBeNull()
+    expect(page.container.textContent).toBe(recipe.title[0])
+  } finally {
+    page.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('ignores vanished tags without dropping the remaining tag filter', async () => {
+  const { open } = setup('removed-tag', {
+    'recipes/r2.json': JSON.stringify({ ...recipe, id: 'r2', title: 'Other', tags: [] }),
+  })
+  const store = open()
+  await store.sync()
+  updateView({ tags: [recipe.tags[0], 'Removed'] })
+  const page = render(createElement(Library, { store }))
+  try {
+    expect(page.queryByText(recipe.title)).toBeTruthy()
+    expect(page.queryByText('Other')).toBeNull()
+  } finally {
+    page.unmount()
+    updateView(emptyFilters)
+  }
+})
+
 it('isolates malformed JSON and mismatched records on fresh and cached reads', async () => {
   const { source, open } = setup('invalid-records', {
     'recipes/r1.json': '{',
@@ -98,6 +141,20 @@ it('isolates malformed JSON and mismatched records on fresh and cached reads', a
     expect(await store.edit(recipe.id, { favorite: true })).toBe(false)
     expect(store.getState().outbox.size).toBe(0)
   }
+  expect(source.write).not.toHaveBeenCalled()
+})
+
+it('does not overwrite a user file containing an impossible cooking date', async () => {
+  const { source, open } = setup('impossible-date', {
+    [path]: JSON.stringify({
+      schema: 1, id: recipe.id, favorite: false, note: '', rating: null,
+      cookedOn: ['2026-02-29'], updatedAt: '2026-03-01T12:00:00Z',
+    }),
+  })
+  const store = open()
+  await store.sync()
+  expect(store.getState().catalogue?.invalid.has(path)).toBe(true)
+  expect(await store.edit(recipe.id, { favorite: true })).toBe(false)
   expect(source.write).not.toHaveBeenCalled()
 })
 

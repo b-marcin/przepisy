@@ -102,7 +102,21 @@ it.each([null, { amount: 0, unit: 'porcji' }])('offers no amount when the recipe
   view.unmount()
 })
 
-it.each(['"8"', '-2', '{', 'null'])('ignores the stored value %s', (value) => {
+it('keeps using the original amount after resetting it with the buttons and refreshing the recipe', async () => {
+  const { view, field, press } = open()
+  try {
+    await press('Więcej')
+    await press('Mniej')
+    expect(localStorage.getItem('przepisy:amount:r1')).toBeNull()
+    view.rerender(createElement(Page, { recipe: { ...recipe, servings: { amount: 8, unit: 'porcji' } } }))
+    expect(field().value).toBe('8')
+    expect(view.getByText('200 g ryżu')).toBeTruthy()
+  } finally {
+    view.unmount()
+  }
+})
+
+it.each(['"8"', '-2', '{', 'null', '1e999'])('ignores the stored value %s', (value) => {
   localStorage.setItem('przepisy:amount:r1', value)
   const { view, field } = open()
   expect(field().value).toBe('4')

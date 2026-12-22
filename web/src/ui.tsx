@@ -144,7 +144,7 @@ export function RecipePhoto({ recipe, store, className, eager = false }: {
   }, [blob])
   return <div ref={target} className={cn('recipe-photo', className)} aria-hidden="true">
     {image && image.blob === blob
-      ? <img src={image.url} alt="" loading={eager ? 'eager' : 'lazy'} />
+      ? <img src={image.url} alt="" loading={eager ? 'eager' : 'lazy'} onError={() => setImage(undefined)} />
       : <span>{Array.from(recipe.title.trim())[0]?.toLocaleUpperCase(recipe.lang)}</span>}
   </div>
 }

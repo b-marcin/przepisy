@@ -126,7 +126,9 @@ export function createGitHub({ token, repo }, {
       const reset = response.headers.get("x-ratelimit-reset")
       if (response.status === 429 || (response.status === 403 &&
           (retryAfter !== null || remaining === "0" || /rate[ _]limit/i.test(await response.text())))) {
+        const retryDate = Date.parse(retryAfter ?? "")
         const delay = retryAfter !== null && Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 :
+          retryDate > now() ? retryDate - now() :
           reset && Number.isFinite(Number(reset)) ? Number(reset) * 1000 - now() : 60_000
         const wait = Math.max(1000, delay)
         onWait(now() + wait)
@@ -143,6 +145,7 @@ export function createGitHub({ token, repo }, {
     let entries = snapshot.tree
     if (snapshot.truncated) {
       const root = await git(path)
+      if (root.truncated) throw new Error("Biblioteka jest za duża, aby odczytać wszystkie przepisy.")
       const folders = root.tree.filter(entry => entry.type === "tree" && ["recipes", "images"].includes(entry.path))
       entries = []
       for (const folder of folders) {

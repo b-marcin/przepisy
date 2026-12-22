@@ -24,6 +24,13 @@
   { "text": "1,5 min", "seconds": 90 },
   { "text": "6 min/70°C/obr. 1", "seconds": 360 },
   { "text": "1 h 5 min", "seconds": 3900 },
+  { "text": "2 min 30 sek", "seconds": 150 },
+  { "text": "1 godzina 15 minut", "seconds": 4500 },
+  { "text": "1 min 30 seconds", "seconds": 90 },
+  { "text": "1 hr 15 mins", "seconds": 4500 },
+  { "text": "1–2 hours", "seconds": 7200 },
+  { "text": "2 Minuten 15 Sekunden", "seconds": 135 },
+  { "text": "1 Stunde 15 Min.", "seconds": 4500 },
   { "text": "2/0 min", "seconds": null },
   { "text": "0 min", "seconds": null },
   { "text": "180°C", "seconds": null }
