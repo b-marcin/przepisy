@@ -79,7 +79,7 @@ export function durationLabel(seconds: number) {
   return minutes ? minutesLabel(minutes) + (remaining ? ' ' + remaining + ' s' : '') : remaining + ' s'
 }
 
-const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|h|min(?:ut[ayę]?|utes?|s)?\\.?|sek(?:und[ayę]?)?\\.?|sec(?:onds?|s)?\\.?|s'
+const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|Stunden?|h|min(?:ut[ayę]?|ute[ns]?|s)?\\.?|sek(?:und(?:[ayę]|en?)?)?\\.?|sec(?:onds?|s)?\\.?|s'
 const rangeEnd = '(?:\\s*[–—-]\\s*' + quantityPattern + ')?'
 const quantity = quantityPattern + rangeEnd
 // Prefer explicit units in "1h20–30 min", but treat "1h30–2h" as two whole durations.
@@ -98,7 +98,7 @@ function boundSeconds(bound: string) {
   if (clock) return Number(clock[1]) * 3600 + Number(clock[2]) * 60
   let seconds = 0
   for (const [, amount, unit] of bound.matchAll(partPattern)) {
-    const factor = /^(g|h|std)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
+    const factor = /^(g|h|st)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
     seconds += Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
   }
   return seconds

@@ -38,20 +38,21 @@ const noRecipes: Recipe[] = []
 export function Library({ store, welcome }: { store: LibraryStore; welcome?: ReactNode }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const view = useSyncExternalStore(subscribeView, getView)
-  const { query, favorite, time, tags, sort } = view
+  const { query, favorite, time, sort } = view
   const [tagsOpen, setTagsOpen] = useState(false)
   const recipes = state.catalogue?.recipes ?? noRecipes
   const lookup = state.catalogue?.categories ?? null
   const facets = useMemo(() => libraryFacets(recipes, lookup), [recipes, lookup])
   const rankedTags = facets.tags
-  // A synced change can remove the last recipe behind a selected category or difficulty.
+  // A synced change can remove the last recipe behind a selected filter.
+  const tags = useMemo(() => view.tags.filter(tag => rankedTags.includes(tag)), [view.tags, rankedTags])
   const category = useMemo(() => available(view.category, facets.categories), [view.category, facets])
   const difficulty = useMemo(() => available(view.difficulty, facets.difficulties), [view.difficulty, facets])
   const profile = viewingProfile(state)?.id
   const user = useMemo(() => (recipe: Recipe) => userFor(state, recipe.id, profile),
     [profile, state.catalogue?.users, state.outbox])
-  const visible = useMemo(() => filterRecipes(recipes, { ...view, category, difficulty }, lookup, user),
-    [recipes, view, category, difficulty, lookup, user])
+  const visible = useMemo(() => filterRecipes(recipes, { ...view, category, difficulty, tags }, lookup, user),
+    [recipes, view, category, difficulty, tags, lookup, user])
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind

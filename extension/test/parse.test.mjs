@@ -62,6 +62,13 @@ test("detached HTML resolves image URLs and only accepts HTTPS ingredient icons 
     ["https://assets.tmecosys.com/image/ingredient", null, null, null, null])
 })
 
+test("blank social image metadata still uses the recipe photo", () => {
+  const doc = fixtureDocument()
+  doc.querySelector('meta[property="og:image"]').setAttribute("content", "  ")
+  doc.querySelector(".recipe-card__image").setAttribute("src", "//assets.tmecosys.com/photo")
+  assert.equal(parseCookidoo(doc, url).imageUrl, "https://assets.tmecosys.com/photo")
+})
+
 for (const { text, seconds } of JSON.parse(fixture("durations.json"))) {
   test("shared timer case: " + text, () => assert.equal(parseSetting(text).durationSec, seconds))
 }
@@ -72,6 +79,10 @@ const settings = [
   ["PL seconds and fractions", "30 sek./obr. 5,5", 30, null, "5.5"],
   ["EN", "20 sec/Varoma/speed 5.5", 20, "Varoma", "5.5"],
   ["EN compact", "1 h 30 s/speed 10", 3630, null, "10"],
+  ["spoon", "25 min/Varoma/spoon", 1500, "Varoma", "spoon"],
+  ["half speed", "2 min/100°C/speed ½", 120, "100°C", "0.5"],
+  ["mixed speed", "10 sek./obr. 1½–2", 10, null, "1.5–2"],
+  ["spoon as a quantity", "1 łyżka", null, null, null],
   ["DE", "45 Sek./120 °C/Stufe 2", 45, "120°C", "2"],
   ["DE hours and minutes", "1 Std. 2 Min.", 3720, null, null],
   ["range", "9-10 min", 600, null, null],
@@ -91,6 +102,14 @@ for (const [label, input, durationSec, temperature, speed, glyphs = [], mode = n
     assert.deepEqual(parseSetting(input), { raw, durationSec, temperature, speed, reverse: false, mode, glyphs })
   })
 }
+
+test("explicit reverse instructions survive alongside the other setting parts", () => {
+  for (const raw of ["3 min/reverse/speed 2", "3 min/Linkslauf/Stufe 2", "3 min/obroty wsteczne/obr. 2"]) {
+    assert.deepEqual(parseSetting(raw), {
+      raw, durationSec: 180, temperature: null, speed: "2", reverse: true, mode: null, glyphs: []
+    })
+  }
+})
 
 test("a trimmed fixture keeps required data and fills absent optional sections", () => {
   const doc = fixtureDocument()
@@ -140,6 +159,8 @@ test("an amount shown after the ingredient name leads its text", () => {
     [row(named("fresh mild chilli"), amount("½ - 1")), "½ - 1 fresh mild chilli", null],
     [row(named("parsnips", "cut in batons"), amount("2")), "2 parsnips", "cut in batons"],
     [row(named("sea salt"), amount("")), "sea salt", null],
+    [row(named("milk " + amount("250 ml")), ""), "250 ml milk", null],
+    [row(named('onion <span class="recipe-ingredient__description">diced</span>'), amount("1")), "1 onion", "diced"],
     [row(named("150 g miodu", "gryczanego"), ""), "150 g miodu", "gryczanego"],
     [row("plain yoghurt", amount("75 g")), "75 g plain yoghurt", null],
     [row('oat milk <span class="recipe-ingredient__description">chilled</span>', amount("90 ml")), "90 ml oat milk", "chilled"]

@@ -28,7 +28,7 @@ const amountKey = (id: Recipe['id']) => 'przepisy:amount:' + id
 
 function readAmount(id: Recipe['id']) {
   const saved = readLocal(amountKey(id))
-  return typeof saved === 'number' && saved > 0 ? saved : null
+  return typeof saved === 'number' && Number.isFinite(saved) && saved > 0 ? saved : null
 }
 
 /** The recipe scaled to the amount this device is cooking it for. */
@@ -44,7 +44,7 @@ export function usePortions(recipe: Recipe) {
   function write(next: number | null) {
     if (next === null || next === own) localStorage.removeItem(amountKey(recipe.id))
     else writeLocal(amountKey(recipe.id), next)
-    setChosen(next)
+    setChosen(next === own ? null : next)
   }
   return { original: recipe, recipe: scaled, changed: scaled !== recipe, change: write, reset: () => write(null) }
 }

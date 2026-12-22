@@ -184,6 +184,14 @@ it('falls back to REST for the session when GraphQL access is denied', async () 
   ])
 })
 
+it('waits until the HTTP date in Retry-After when the server sends an absolute time', async () => {
+  const until = new Date(Date.now() + 180_000).toUTCString()
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {
+    status: 429, headers: { 'Retry-After': until },
+  })))
+  await expect(source.snapshot()).rejects.toMatchObject({ until: Date.parse(until) })
+})
+
 it('treats a bare HTTP 429 as throttling without spending the REST budget', async () => {
   const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const fetch = vi.fn().mockImplementation(async () => new Response(null, { status: 429 }))

@@ -131,6 +131,16 @@ test("rate limits delay and retry the same request", async () => {
   assert.deepEqual(calls.slice(0, 3).map(c => [c.path, c.time]), [["", 0], ["", 45000], ["", 50000]])
 })
 
+test("bulk reads wait until an absolute Retry-After time", async () => {
+  const { github, notices, calls } = fixture({ limits: [
+    new Response(null, { status: 429, headers: { "Retry-After": new Date(180_000).toUTCString() } }),
+    Response.json({ tree: [] })
+  ] })
+  await github.listLibrary()
+  assert.deepEqual(calls.map(call => call.time), [0, 180_000])
+  assert.deepEqual(notices, [180_000, null])
+})
+
 test("one recursive tree request indexes existing recipes and matching images", async () => {
   const { github, calls } = fixture({ limits: [Response.json({ tree: [
     { path: "recipes/r42.json", type: "blob" }, { path: "images/r42.avif", type: "blob" },
@@ -141,6 +151,18 @@ test("one recursive tree request indexes existing recipes and matching images", 
     ids: new Set(["r42"]), images: new Map([["r42", ["images/r42.avif", "images/r42.jpg"]]])
   })
   assert.deepEqual(calls.map(call => call.path), ["/git/trees/HEAD?recursive=1"])
+})
+
+test("a truncated fallback tree cannot turn an unknown recipe into a new one", async () => {
+  const { github, calls } = fixture({ limits: [
+    Response.json({ default_branch: "release/main" }),
+    Response.json({ object: { sha: "head0" } }),
+    Response.json({ tree: { sha: "base0" } }),
+    Response.json({ truncated: true, tree: [] }),
+    Response.json({ truncated: true, tree: [] })
+  ] })
+  await assert.rejects(github.flushBatch([capture]), /odczytać wszystkie przepisy/)
+  assert.ok(calls.every(call => call.method === "GET"))
 })
 
 test("bulk reads wait on headerless rate limits but surface ordinary permission errors", async () => {

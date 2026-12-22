@@ -87,6 +87,7 @@ export class LibraryStore {
     const missing = keys.filter(sha => values.get(sha) === undefined)
     if (!missing.length) return values
     if (!allowFetch) throw new Error('Niekompletna pamięć podręczna.')
+    if (this.limitedUntil !== undefined) throw new RateLimitError(this.limitedUntil)
     const texts = await (await this.source).readTexts(missing)
     await setMany(missing.map((sha): [string, unknown] => {
       const text = texts.get(sha)
@@ -118,7 +119,7 @@ export class LibraryStore {
     this.cacheRevision = saved.revision
     this.tree = saved.treeSnapshot
     const loaded = saved.snapshot && await this.load(saved.snapshot, false).catch(() => null)
-    if (loaded) this.publish(loaded)
+    if (loaded) this.publish({ ...loaded, listConflicts: this.plan(loaded.catalogue).conflicts })
   }
 
   private async persist(catalogue = this.state.catalogue, tree = this.tree) {
@@ -359,6 +360,7 @@ export class LibraryStore {
   /** Refreshes the library, then sends every change it can. New edits and rejected versions need another pass. */
   private async pass({ alive, live, retried }: Session): Promise<boolean | 'again'> {
     await live(this.hydrate())
+    if (this.limitedUntil !== undefined) return false
     if (!this.online()) throw new TypeError('Offline')
     this.publish({ status: { kind: 'syncing' } })
     const source = await live(this.source)
@@ -369,6 +371,8 @@ export class LibraryStore {
 
     for (;;) {
       await live(this.pending.settle())
+      // An in-flight photo may have hit the limit during the refresh or the preceding write.
+      if (this.limitedUntil !== undefined) return false
       if (!this.online()) throw new TypeError('Offline')
       const { next, conflicts } = this.plan(catalogue, !!profileConflict)
       this.publish({ listConflicts: conflicts })
@@ -416,7 +420,6 @@ export class LibraryStore {
       }
     }
 
-    if (this.limitedUntil !== undefined) return false
     const { listConflicts, outbox } = this.state
     const invalid = [...catalogue.invalid].filter(path => outbox.has(path))
     const problem = profileConflict ?? (listConflicts.size ? 'Lokalne zmiany list wymagają decyzji.'

@@ -53,6 +53,14 @@ export function planSend(outbox: ReadonlyMap<string, Write>, catalogue: Catalogu
   for (const [path, write] of outbox) {
     const sha = catalogue.snapshot[path]
     const saved = lists.find(list => listPath(profile, list.id) === path)
+    // A response can be lost before the sender records the SHA for a later edit or deletion.
+    if (saved && (write.kind === 'list' && !write.operations || write.kind === 'delete' && sha !== write.sha)) {
+      const received = [...versions(path)].find(version => sameList(saved, version.write.data))
+      if (received) {
+        if (sendable(path)) next ??= { path, received: received.revision }
+        continue
+      }
+    }
     if (write.kind === 'delete' && sha && sha !== write.sha) {
       conflicts.set(path, 'Lista „' + (saved?.title ?? path) + '” zmieniła się na innym urządzeniu. Nie usunięto jej.')
       continue
@@ -63,11 +71,7 @@ export function planSend(outbox: ReadonlyMap<string, Write>, catalogue: Catalogu
     }
     if (catalogue.invalid.has(path)) continue
     if (write.kind === 'list' && !write.operations && saved) {
-      // A lost response may concern a creation followed by more local edits.
-      const received = [...versions(path)].find(version => sameList(saved, version.write.data))
-      if (!received) {
-        conflicts.set(path, 'Lista „' + write.data.title + '” ma inną wersję na innym urządzeniu. Zachowano lokalną kopię.')
-      } else if (sendable(path)) next ??= { path, received: received.revision }
+      conflicts.set(path, 'Lista „' + write.data.title + '” ma inną wersję na innym urządzeniu. Zachowano lokalną kopię.')
       continue
     }
     if (!sendable(path)) continue

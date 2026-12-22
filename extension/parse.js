@@ -1,5 +1,11 @@
 var Cookidoo = (() => {
-  const units = { "sek.": 1, sec: 1, s: 1, "min.": 60, min: 60, "godz.": 3600, h: 3600, "std.": 3600 }
+  const units = {
+    "sek.": 1, sek: 1, sekund: 1, sekunda: 1, sekundę: 1, sekundy: 1, sekunde: 1, sekunden: 1,
+    sec: 1, secs: 1, second: 1, seconds: 1, s: 1,
+    "min.": 60, min: 60, mins: 60, minut: 60, minuta: 60, minutę: 60, minuty: 60, minute: 60, minutes: 60, minuten: 60,
+    "godz.": 3600, godz: 3600, godzin: 3600, godzina: 3600, godzinę: 3600, godziny: 3600,
+    h: 3600, hr: 3600, hrs: 3600, hour: 3600, hours: 3600, "std.": 3600, std: 3600, stunde: 3600, stunden: 3600
+  }
   const speedWords = ["obr.", "speed", "Stufe"]
   const glyphRegistry = { e001: { mode: "dough" } }
   const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
@@ -16,8 +22,12 @@ var Cookidoo = (() => {
     "(?<![\\d.,])(" + quantity + ")" + rangeEnd + "\\s*(" +
     timeUnit + ")(?![\\p{L}\\d])", "giu"
   )
+  const speedNumber = "(?:(?:\\d+\\s*)?½|" + number + ")"
   const speedPattern = new RegExp(
-    "\\b(?:" + alternatives(speedWords) + ")\\s*(" + number + ")(?:\\s*[-–—]\\s*(" + number + "))?", "iu"
+    "\\b(?:" + alternatives(speedWords) + ")\\s*(" + speedNumber + ")(?:\\s*[-–—]\\s*(" + speedNumber + "))?", "iu"
+  )
+  const spoonPattern = new RegExp(
+    "(?:^|/)\\s*(?:(?:" + alternatives(speedWords) + ")\\s*)?(?:spoon(?: speed)?|łyżka|Löffel)\\s*(?=/|$)", "iu"
   )
   const decimal = value => Number(value.replace(",", "."))
   const collapse = (value = "") => value.replace(/\s+/gu, " ")
@@ -72,10 +82,13 @@ var Cookidoo = (() => {
     }))
     const temperature = raw.match(/(\d+\s*°\s*[CF])|\bVaroma\b/iu)?.[0].replace(/\s+/g, "") ?? null
     const speedMatch = raw.match(speedPattern)
-    const speed = speedMatch?.slice(1).filter(Boolean).map(part => part.replace(",", ".")).join("–") ?? null
+    const speed = speedMatch?.slice(1).filter(Boolean).map(part =>
+      part.includes("½") ? String(durationAmount(part)) : part.replace(",", ".")
+    ).join("–") ?? (spoonPattern.test(raw) ? "spoon" : null)
+    const reverse = /(?:^|\/)\s*(?:reverse|Linkslauf|obroty wsteczne)\s*(?=\/|$)/iu.test(raw)
     const modeWord = raw.match(modePattern)?.[0].toLowerCase()
     const setting = {
-      raw, durationSec: durationSeconds(raw), temperature, speed, reverse: false,
+      raw, durationSec: durationSeconds(raw), temperature, speed, reverse,
       mode: modeWords[modeWord] ?? null, glyphs
     }
     for (const code of glyphs) Object.assign(setting, glyphRegistry[code])
@@ -106,8 +119,8 @@ var Cookidoo = (() => {
     const note = text(item, ".recipe-ingredient__description")
     const amount = text(item, ".recipe-ingredient__amount")
     const nameNode = item.querySelector(".recipe-ingredient__name")
-    const copy = nameNode ?? item.cloneNode(true)
-    if (!nameNode) for (const node of all(copy, ".recipe-ingredient__description, .recipe-ingredient__amount")) node.remove()
+    const copy = (nameNode ?? item).cloneNode(true)
+    for (const node of all(copy, ".recipe-ingredient__description, .recipe-ingredient__amount")) node.remove()
     const name = clean(copy.textContent)
     const src = item.querySelector("img.recipe-ingredient__image")?.getAttribute("src")
     const address = src ? URL.parse(src, baseUrl) : null
@@ -160,8 +173,8 @@ var Cookidoo = (() => {
     const servings = (parameter("icon--servings") ?? text(doc, "#serving-size-section .recipe-content__subtitle"))
       ?.match(/^(\d+(?:[.,]\d+)?)\s+(.+)$/u)
     const nutrition = doc.querySelector("#nutrition-section")
-    const image = doc.querySelector('meta[property="og:image"]')?.getAttribute("content") ??
-      doc.querySelector(".recipe-card__image")?.getAttribute("src")
+    const image = doc.querySelector('meta[property="og:image"]')?.getAttribute("content")?.trim() ||
+      doc.querySelector(".recipe-card__image")?.getAttribute("src")?.trim()
     const imageUrl = image ? URL.parse(image, location.canonical)?.href ?? null : null
     const deviceNames = selector => texts(doc, "recipe-device" + selector + " .recipe-device__name")
     return {

@@ -36,6 +36,8 @@ function retryTime(headers: Headers) {
   const retry = numericHeader(headers, 'retry-after')
   const reset = (numericHeader(headers, 'x-ratelimit-reset') ?? 0) * 1000
   if (retry !== undefined) return now + retry * 1000
+  const retryDate = Date.parse(headers.get('retry-after') ?? '')
+  if (retryDate > now) return retryDate
   return reset > now ? reset : now + 60_000
 }
 

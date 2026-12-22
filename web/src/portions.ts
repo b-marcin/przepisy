@@ -69,10 +69,10 @@ function inflect(text: string, form: Form): string {
   return match[1] + word[form] + (word.adjective ? inflect(rest, form) : rest)
 }
 
-const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:(\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'u')
+const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:((?:\\s*(kg|g|ml|l))?\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'iu')
 /** What may follow a quantity. Percentages, ratios and split numbers such as "1 000" are not amounts to scale. */
 const afterQuantity = /^(?!\s*[%:]|\s+\d)(?:\s|\p{L}|$)/u
-const metricUnit = /^\s*(g|ml|kg|l)(?![\p{L}\p{M}])/u
+const metricUnit = /^\s*(g|ml|kg|l)(?![\p{L}\p{M}])/iu
 
 function parse(text: string, decimal: string) {
   const fraction = fractionValue(text)
@@ -107,13 +107,19 @@ function scaleText(text: string, factor: number, decimal: string) {
   const match = leadingQuantity.exec(text)
   if (!match) return text
   const rest = text.slice(match[0].length)
-  const originals = [match[1], match[3]].filter(Boolean).map(part => parse(part, decimal))
+  const [, start, separator, startUnit, end] = match
+  const originals = [start, end].filter(Boolean).map(part => parse(part, decimal))
   if (!afterQuantity.test(rest) || !originals.every(value => value > 0 && Number.isFinite(value))) return text
-  const unit = metricUnit.exec(rest)?.[1]
-  const scaled = originals.map(value =>
-    unit ? metricQuantity(value * factor, unit, decimal) : kitchenQuantity(value * factor))
+  const unit = metricUnit.exec(rest)?.[1]?.toLowerCase()
+  const firstUnit = startUnit?.toLowerCase() ?? unit
+  if (startUnit && !unit) return text
+  const scaled = originals.map((value, index) => {
+    const metric = index === 0 ? firstUnit : unit
+    return metric ? metricQuantity(value * factor, metric, decimal) : kitchenQuantity(value * factor)
+  })
   if (scaled.every(({ value }, index) => value === originals[index])) return text
-  const quantity = [...new Set(scaled.map(part => part.text))].join(match[2])
+  const [low, high] = scaled
+  const quantity = high && (firstUnit !== unit || low.value !== high.value) ? low.text + separator + high.text : low.text
   return quantity + (unit ? rest : inflect(rest, formFor(Math.max(...scaled.map(({ value }) => value)))))
 }
 
@@ -150,7 +156,7 @@ const strides = [50, 5, 1, 0.5]
 /** The next amount for the plus and minus buttons, sized by the recipe's own amount. Below one step it continues in smaller ones, down to a half. */
 export function stepAmount(amount: number, direction: -1 | 1, own: number) {
   const largest = own >= 100 ? 50 : own >= 20 ? 5 : 1
-  const stride = strides.find(size => size <= largest && (direction > 0 ? size <= amount : size < amount))
-  if (!stride) return direction > 0 ? amount + 0.5 : amount
+  const stride = strides.find(size => size <= largest && (direction > 0 ? size <= amount : size <= amount - 0.5))
+  if (!stride) return direction > 0 ? amount + 0.5 : Math.min(amount, 0.5)
   return Math.round((amount + direction * stride) * 100) / 100
 }
