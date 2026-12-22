@@ -6,7 +6,6 @@ const appId = "3TA8NT85XJ"
 export class CookidooTabError extends Error {
   constructor() {
     super("Karta Cookidoo została zamknięta lub opuściła wyniki wyszukiwania.")
-    this.name = "CookidooTabError"
   }
 }
 

@@ -2,7 +2,7 @@ import { normalizeSettings, readSettings } from "./settings.js"
 import { createGitHub, fetchPhoto } from "./github.js"
 import { AlgoliaError, planSearch, searchRecipes } from "./bulk-search.js"
 import { CookidooTabError, createTabSearchClient, inCookidooTab } from "./cookidoo-tab.js"
-import { lookupCategories, missingIds, syncCategories } from "./categories.js"
+import { categoriesPath, lookupCategories, missingIds, syncCategories } from "./categories.js"
 import { runCapture } from "./bulk-run.js"
 import { categoryStatus, clock, isSaved, render, renderPreview, renderRunningSummary, renderRunRow } from "./bulk-view.js"
 
@@ -140,7 +140,7 @@ export function runPage(root) {
         post(planSearch(captured.request, 0, 1)),
         library ?? github.listLibrary(),
         chrome.storage.local.get("bulkFilter"),
-        github.readJson("categories.json").catch(() => undefined)
+        github.readJson(categoriesPath).catch(() => undefined)
       ])
       if (!Number.isSafeInteger(summary.nbHits) || summary.nbHits < 0) throw new AlgoliaError()
       library = snapshot
@@ -161,9 +161,8 @@ export function runPage(root) {
 
   async function updateCategories(refresh) {
     try {
-      const { ids } = await github.listLibrary()
       const { lookedUp } = await syncCategories({
-        github, libraryIds: ids, refresh,
+        github, refresh,
         lookup: ids => lookupCategories(ids, { indexName: search.request.indexName, post: search.post })
       })
       categories.missing = 0

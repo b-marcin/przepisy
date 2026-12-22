@@ -1,5 +1,3 @@
-import { mergeCategories } from "./categories.js"
-
 export const noSteps = "Brak kroków. Czy jesteś zalogowany do Cookidoo?"
 export const hasSteps = recipe => recipe.stepGroups?.some(group => group.steps.some(step => step.segments?.length))
 
@@ -73,9 +71,8 @@ export function createGitHub({ token, repo }, {
     return response.json()
   }
 
-  async function getFile(path) {
-    const file = await readFile(path)
-    return file ? { sha: file.sha } : null
+  async function hasFile(path) {
+    return await readFile(path) !== null
   }
 
   async function readJson(path) {
@@ -92,26 +89,14 @@ export function createGitHub({ token, repo }, {
     return { sha, data: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) }
   }
 
-  function uploadFile(path, base64, message, sha) {
-    return request(contents(path), {
+  async function writeJson(path, data, message, sha) {
+    const content = toBase64(new TextEncoder().encode(JSON.stringify(data, null, 2) + "\n"))
+    const response = await request(contents(path), {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, content: base64, ...(sha ? { sha } : {}) })
+      body: JSON.stringify({ message, content, ...(sha ? { sha } : {}) })
     })
-  }
-
-  async function saveCategories(found, current) {
-    const path = "categories.json"
-    if (current === undefined) current = await readJson(path)
-    for (let attempt = 0; ; attempt++) {
-      const { data, changed } = mergeCategories(current ? current.data : null, found)
-      if (!changed) return 0
-      const content = toBase64(new TextEncoder().encode(JSON.stringify(data, null, 2) + "\n"))
-      const response = await uploadFile(path, content, "Zaktualizuj kategorie (" + changed + ")", current?.sha)
-      if (response.ok) return changed
-      if (attempt || ![409, 422].includes(response.status)) throw new GitHubError(response.status)
-      current = await readJson(path)
-    }
+    if (!response.ok) throw new GitHubError(response.status)
   }
 
   async function saveRecipe({ recipe, imageUrl }, setStep, overwrite = false) {
@@ -239,5 +224,5 @@ export function createGitHub({ token, repo }, {
     }
   }
 
-  return { checkConnection, getFile, readJson, saveRecipe, saveCategories, listLibrary, flushBatch }
+  return { checkConnection, hasFile, readJson, writeJson, saveRecipe, listLibrary, flushBatch }
 }

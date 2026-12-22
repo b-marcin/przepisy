@@ -62,7 +62,10 @@ test("sync backfills missing IDs, refreshes saved IDs and writes only once", asy
   let content = encode({ schema: 1, recipes: { r111569: ["old"], r90: [] } })
   let writes = 0
   const github = createGitHub({ token: "token", repo: "owner/repo" }, {
-    fetch: async (_url, init) => {
+    fetch: async (url, init) => {
+      if (url.includes("/git/trees/")) {
+        return Response.json({ tree: ["r111569", "r675139", "r9997", "r90"].map(id => ({ type: "blob", path: "recipes/" + id + ".json" })) })
+      }
       if (init.method === "PUT") {
         content = JSON.parse(init.body).content
         writes++
@@ -76,7 +79,7 @@ test("sync backfills missing IDs, refreshes saved IDs and writes only once", asy
     lookups.push(ids)
     return lookupCategories(ids, { indexName, post: async requests => requests.map(request => responseFor(objectId(request))) })
   }
-  const args = { github, lookup, libraryIds: ["r111569", "r675139", "r9997", "r90"], refresh: ["r111569", "r675139"] }
+  const args = { github, lookup, refresh: ["r111569", "r675139"] }
   assert.deepEqual(await syncCategories(args), { lookedUp: 3, changed: 3 })
   assert.deepEqual(await syncCategories(args), { lookedUp: 2, changed: 0 })
   assert.deepEqual(await syncCategories({ ...args, refresh: [] }), { lookedUp: 0, changed: 0 })

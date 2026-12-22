@@ -1,6 +1,6 @@
 import { AlgoliaError } from "./bulk-search.js"
 
-const path = "categories.json"
+export const categoriesPath = "categories.json"
 const batchSize = 50
 const isRecord = value => value !== null && typeof value === "object" && !Array.isArray(value)
 
@@ -60,11 +60,27 @@ export function missingIds(file, libraryIds) {
   return [...libraryIds].filter(id => !Object.hasOwn(recipes, id))
 }
 
-export async function syncCategories({ github, lookup, libraryIds, refresh = [] }) {
-  const current = await github.readJson(path)
+/** Merges the found categories into the library's file. A concurrent change is read and merged again once. */
+export async function saveCategories(github, found, current) {
+  for (let attempt = 0; ; attempt++) {
+    const { data, changed } = mergeCategories(current ? current.data : null, found)
+    if (!changed) return 0
+    try {
+      await github.writeJson(categoriesPath, data, "Zaktualizuj kategorie (" + changed + ")", current?.sha)
+      return changed
+    } catch (error) {
+      if (attempt || ![409, 422].includes(error.status)) throw error
+      current = await github.readJson(categoriesPath)
+    }
+  }
+}
+
+/** Looks up the recipes to refresh and every library recipe the file does not know yet. */
+export async function syncCategories({ github, lookup, refresh = [] }) {
+  const { ids: libraryIds } = await github.listLibrary()
+  const current = await github.readJson(categoriesPath)
   const ids = [...new Set([...refresh, ...missingIds(current ? current.data : null, libraryIds)])]
   if (!ids.length) return { lookedUp: 0, changed: 0 }
   const found = await lookup(ids)
-  const changed = await github.saveCategories(found, current)
-  return { lookedUp: found.size, changed }
+  return { lookedUp: found.size, changed: await saveCategories(github, found, current) }
 }

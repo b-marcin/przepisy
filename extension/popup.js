@@ -94,51 +94,21 @@ export function render(state) {
 export function runPopup(root) {
   let state
 
-  async function transition(event) {
-    const show = next => {
-      state = next
-      root.innerHTML = render(state)
-    }
-    if (event === "options") {
-      await chrome.runtime.openOptionsPage()
-      return
-    }
-    if (event === "bulk" && state?.type !== "search") return
-    if (event === "retry" && (state?.type !== "error" || !state.retryable)) return
-    const capture = event === "save" && state?.type === "ready" ? state :
-      event === "retry" && state?.type === "error" ? state.capture : null
-    if (!capture && !["start", "retry", "bulk"].includes(event)) return
-    try {
-      if (event === "bulk") {
-        const { tab } = state
-        await chrome.tabs.create({
-          windowId: tab.windowId, index: tab.index + 1, url: chrome.runtime.getURL("bulk.html?tab=" + tab.id)
-        })
-        window.close()
-        return
-      }
-      if (capture) {
-        const { parsed, appUrl, client, tabId, route } = capture
-        const setStep = step => show({ type: "saving", step })
-        setStep(parsed.imageUrl ? "image" : "recipe")
-        const { withoutPhoto } = await client.saveRecipe(parsed, setStep, capture.exists)
-        setStep("categories")
-        let categoriesPending = false
-        try {
-          const { ids } = await client.listLibrary()
-          await syncCategories({
-            github: client, lookup: recipeCategoryLookup(tabId, route), libraryIds: ids, refresh: [parsed.recipe.id]
-          })
-        } catch {
-          categoriesPending = true
-        }
-        const recipeUrl = new URL(appUrl)
-        recipeUrl.hash = "/r/" + parsed.recipe.id
-        show({ type: "saved", appUrl: recipeUrl.href, withoutPhoto, categoriesPending })
-        return
-      }
+  function show(next) {
+    state = next
+    root.innerHTML = render(state)
+  }
 
-      show({ type: "checking" })
+  function failed(error, capture) {
+    const message = error instanceof TypeError
+      ? "Sprawdź połączenie z internetem i spróbuj ponownie."
+      : error.message || "Wystąpił nieoczekiwany błąd."
+    show({ type: "error", message, retryable: ![401, 403, 404].includes(error.status), duringSave: Boolean(capture), capture })
+  }
+
+  async function check() {
+    show({ type: "checking" })
+    try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
       const settings = await readSettings()
       const search = globalThis.Cookidoo.searchLocation(tab?.url)
@@ -163,24 +133,57 @@ export function runPopup(root) {
       if (!parsed?.recipe) throw new Error(parsed?.error ?? "Odśwież stronę Cookidoo i spróbuj ponownie.")
       if (!hasSteps(parsed.recipe)) throw new Error(noSteps)
       const client = createGitHub(config)
-      const exists = Boolean(await client.getFile("recipes/" + parsed.recipe.id + ".json"))
+      const exists = await client.hasFile("recipes/" + parsed.recipe.id + ".json")
       show({ type: "ready", parsed, exists, appUrl: config.appUrl, client, tabId: tab.id, route })
     } catch (error) {
-      const message = error instanceof TypeError
-        ? "Sprawdź połączenie z internetem i spróbuj ponownie."
-        : error.message || "Wystąpił nieoczekiwany błąd."
-      show({ type: "error", message, retryable: ![401, 403, 404].includes(error.status), duringSave: Boolean(capture), capture })
+      failed(error)
     }
+  }
+
+  async function save(capture) {
+    const { parsed, exists, appUrl, client, tabId, route } = capture
+    const setStep = step => show({ type: "saving", step })
+    try {
+      setStep(parsed.imageUrl ? "image" : "recipe")
+      const { withoutPhoto } = await client.saveRecipe(parsed, setStep, exists)
+      setStep("categories")
+      const categoriesPending = await syncCategories({
+        github: client, lookup: recipeCategoryLookup(tabId, route), refresh: [parsed.recipe.id]
+      }).then(() => false, () => true)
+      const recipeUrl = new URL(appUrl)
+      recipeUrl.hash = "/r/" + parsed.recipe.id
+      show({ type: "saved", appUrl: recipeUrl.href, withoutPhoto, categoriesPending })
+    } catch (error) {
+      failed(error, capture)
+    }
+  }
+
+  async function openBulk({ tab }) {
+    try {
+      await chrome.tabs.create({
+        windowId: tab.windowId, index: tab.index + 1, url: chrome.runtime.getURL("bulk.html?tab=" + tab.id)
+      })
+      window.close()
+    } catch (error) {
+      failed(error)
+    }
+  }
+
+  const actions = {
+    options: () => chrome.runtime.openOptionsPage(),
+    bulk: () => state.type === "search" && openBulk(state),
+    save: () => state.type === "ready" && save(state),
+    retry: () => state.type === "error" && state.retryable && (state.capture ? save(state.capture) : check())
   }
 
   root.addEventListener("click", event => {
     const action = event.target.closest("[data-action]")?.dataset.action
-    if (action) void transition(action)
+    if (action) void actions[action]()
   })
   root.addEventListener("error", event => {
     if (event.target.matches("img.recipe-photo")) event.target.remove()
   }, true)
-  void transition("start")
+  void check()
 }
 
 if (typeof document !== "undefined") runPopup(document.querySelector("#popup-state"))

@@ -1,4 +1,5 @@
 import { CookidooSessionError } from "./bulk-search.js"
+import { CookidooTabError } from "./cookidoo-tab.js"
 import { hasSteps, noSteps } from "./github.js"
 
 const batchLimit = 10
@@ -131,7 +132,7 @@ export async function runCapture(hits, {
         row.status = "failed"
         row.reason = error instanceof CookidooSessionError && missingSteps === 3 ? noSteps : error.message
         if (writeError) throw writeError
-        if (error instanceof CookidooSessionError || error.name === "CookidooTabError") throw error
+        if (error instanceof CookidooSessionError || error instanceof CookidooTabError) throw error
         if (row.reason !== noSteps) missingSteps = 0
       } finally {
         processed++
