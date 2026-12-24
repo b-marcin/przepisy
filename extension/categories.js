@@ -34,8 +34,8 @@ export async function lookupCategories(ids, { indexName, post }) {
 
 function recipeMap(file) {
   if (file === null) return {}
-  if (file?.schema !== 1 || !isRecord(file.recipes) || Object.values(file.recipes).some(
-    ids => !Array.isArray(ids) || ids.some(id => typeof id !== "string")
+  if (file?.schema !== 1 || !isRecord(file.recipes) || Object.entries(file.recipes).some(
+    ([recipe, ids]) => !/^r\d+$/.test(recipe) || !Array.isArray(ids) || ids.some(id => typeof id !== "string")
   )) throw new Error("Nie udało się odczytać kategorii w bibliotece.")
   return file.recipes
 }

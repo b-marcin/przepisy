@@ -105,6 +105,11 @@ it('gives profiles independent IDs even when two devices normalize names identic
   expect(newProfileId('🫐', new Set())).toMatch(/^osoba-/)
 })
 
+it('holds an archive if the targeted member has since become an admin', () => {
+  const promoted = { schema: 1 as const, profiles: [admin, { ...member, role: 'admin' as const }] }
+  expect(() => replayProfiles(promoted, [{ kind: 'archive', id: member.id, archived: true }])).toThrow('administratora')
+})
+
 it('holds ambiguous additions already queued by older devices', () => {
   const changes: ProfileChange[] = [
     { kind: 'add', id: ewa, name: 'Łucja' },

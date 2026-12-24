@@ -21,6 +21,24 @@ const encodedFile = (sha, data) => json({
   sha, encoding: "base64", content: Buffer.from(JSON.stringify(data)).toString("base64").replace(/.{20}/g, "$&\n")
 })
 
+test("category reads and writes honour throttling and keep consecutive writes a second apart", async () => {
+  let time = 0
+  const calls = []
+  const limited = seconds => new Response(null, { status: 429, headers: { "Retry-After": String(seconds) } })
+  const responses = [limited(2), encodedFile("current", {}), limited(3), status(200), status(200)]
+  const github = createGitHub(config, {
+    fetch: async (_url, init) => {
+      calls.push([init.method ?? "GET", time])
+      return responses.shift()
+    },
+    now: () => time, sleep: async delay => { time += delay }
+  })
+  assert.deepEqual(await github.readJson("categories.json"), { sha: "current", data: {} })
+  await github.writeJson("categories.json", {}, "First", "current")
+  await github.writeJson("categories.json", {}, "Second", "next")
+  assert.deepEqual(calls, [["GET", 0], ["GET", 2000], ["PUT", 2000], ["PUT", 5000], ["PUT", 6000]])
+})
+
 test("readJson decodes GitHub's wrapped base64 as UTF-8 and handles missing files", async () => {
   const data = { title: "Żurek – Łódź" }
   const responses = [encodedFile("sha", data), status(404), status(403)]

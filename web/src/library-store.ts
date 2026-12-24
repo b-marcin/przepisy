@@ -118,7 +118,12 @@ export class LibraryStore {
     if (!saved || (this.state.catalogue && saved.revision === this.cacheRevision)) return
     this.cacheRevision = saved.revision
     this.tree = saved.treeSnapshot
-    const loaded = saved.snapshot && await this.load(saved.snapshot, false).catch(() => null)
+    if (!saved.snapshot) {
+      // Another tab cleared the blobs. Reusing the in-memory recipes would skip caching them again.
+      this.publish({ catalogue: null, photos: new Map(), listConflicts: new Map() })
+      return
+    }
+    const loaded = await this.load(saved.snapshot, false).catch(() => null)
     if (loaded) this.publish({ ...loaded, listConflicts: this.plan(loaded.catalogue).conflicts })
   }
 
@@ -243,7 +248,9 @@ export class LibraryStore {
       this.publish({ saveError: 'Nieprawidłowy plik danych przepisu. Nie zapisano zmiany.' })
       return false
     }
-    const updated = { ...userFor(this.state, id), ...change, updatedAt: new Date().toISOString() }
+    // The outbox combines successful revisions. A staged edit can still fail independently.
+    const base = userFor({ ...this.state, outbox: new Map() }, id, profile)
+    const updated = { ...base, ...change, updatedAt: new Date().toISOString() }
     const data = cooks ? appendCooking(updated, cooks) : updated
     return this.queue(userPath(profile, id), { kind: 'user', data, patch: change, cooks })
   }
@@ -476,6 +483,13 @@ export class LibraryStore {
           if (!alive() || !canManageProfiles(this.state) ||
               !file.profiles.some(person => person.id === profile && !person.archived && person.role === 'admin')) {
             throw new Error(manageProfilesError)
+          }
+          for (const change of write.changes) {
+            if (change.kind !== 'add' || file.profiles.some(person => person.id === change.id)) continue
+            // Files may have appeared since the profile was added offline.
+            if (Object.keys(this.tree!.files).some(path => path.startsWith('profiles/' + change.id + '/'))) {
+              throw new ProfileConflict('Identyfikator osoby ma już zapisane dane: ' + change.id)
+            }
           }
           return replayProfiles(file, write.changes)
         })

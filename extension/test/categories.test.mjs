@@ -57,6 +57,11 @@ test("merge retains old IDs and treats empty arrays as already looked up", () =>
   assert.throws(() => mergeCategories({ schema: 2, recipes: {} }, new Map()))
 })
 
+test("does not publish an unreadable category map when an existing recipe key is malformed", () => {
+  const file = { schema: 1, recipes: { R42: ["A"] } }
+  assert.throws(() => mergeCategories(file, new Map([["r43", ["B"]]])), /kategorii/)
+})
+
 test("sync backfills missing IDs, refreshes saved IDs and writes only once", async () => {
   const encode = data => Buffer.from(JSON.stringify(data)).toString("base64")
   let content = encode({ schema: 1, recipes: { r111569: ["old"], r90: [] } })

@@ -42,8 +42,12 @@ function retryTime(headers: Headers) {
 }
 
 export async function readTextsViaBlobs(readBlob: LibrarySource['readBlob'], shas: string[]) {
-  const decoder = new TextDecoder()
-  return new Map(await mapLimited(shas, 6, async (sha) => [sha, decoder.decode(await readBlob(sha))]))
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  return new Map(await mapLimited(shas, 6, async (sha): Promise<[string, string]> => {
+    const bytes = await readBlob(sha)
+    // Let the catalogue flag invalid UTF-8 just like other unreadable JSON.
+    try { return [sha, decoder.decode(bytes)] } catch { return [sha, ''] }
+  }))
 }
 
 export class HttpError extends Error {
@@ -59,7 +63,8 @@ export function isAuthError(error: unknown) {
 }
 
 export function isRepositoryName(value: unknown): value is string {
-  return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value)
+  return typeof value === 'string' && /^[\w.-]+\/[\w.-]+$/.test(value) &&
+    value.split('/').every(part => part !== '.' && part !== '..')
 }
 
 function base64Json(data: UserData | RecipeList | ProfilesFile) {

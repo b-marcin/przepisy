@@ -74,9 +74,11 @@ export function minutesLabel(minutes: number) {
 }
 
 export function durationLabel(seconds: number) {
-  const minutes = Math.floor(seconds / 60)
-  const remaining = seconds % 60
-  return minutes ? minutesLabel(minutes) + (remaining ? ' ' + remaining + ' s' : '') : remaining + ' s'
+  const milliseconds = Math.round(seconds * 1000)
+  const minutes = Math.floor(milliseconds / 60_000)
+  const remaining = milliseconds % 60_000 / 1000
+  const label = remaining.toLocaleString('pl') + ' s'
+  return minutes ? minutesLabel(minutes) + (remaining ? ' ' + label : '') : label
 }
 
 const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|Stunden?|h|min(?:ut[ayę]?|ute[ns]?|s)?\\.?|sek(?:und(?:[ayę]|en?)?)?\\.?|sec(?:onds?|s)?\\.?|s'
@@ -101,7 +103,7 @@ function boundSeconds(bound: string) {
     const factor = /^(g|h|st)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
     seconds += Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
   }
-  return seconds
+  return Math.round(seconds * 1000) / 1000
 }
 
 export function detectDurations(text: string) {

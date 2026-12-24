@@ -1,7 +1,7 @@
 ﻿import { describe, expect, it } from 'vitest'
 import durations from '../../fixtures/synthetic/durations.json'
 import type { Recipe, RecipeId, Step } from '../../shared/recipe'
-import { detectDurations, difficultyLevel, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
+import { detectDurations, difficultyLevel, durationLabel, matchesIngredient, normalize, ratingLabel, recipeCount, recipeSearch, reviewCount, reviewLabel } from './food'
 
 const recipe: Recipe = {
   schema: 1, id: 'r1' as RecipeId, source: { site: 'cookidoo', url: '', capturedAt: '' },
@@ -62,6 +62,11 @@ describe('ocena Cookidoo', () => {
 })
 
 describe('gotowanie', () => {
+  it('keeps floating point noise out of labels for previously captured times', () => {
+    expect(durationLabel(1.1 * 3600)).toBe('1 godz. 6 min')
+    expect(durationLabel(60.1)).toBe('1 min 0,1 s')
+  })
+
   it('keeps the original compact range and offsets for subsequent timers', () => {
     expect(detectDurations('Piec 1h30–2h, mieszać 1min30–45s.')).toEqual([
       { text: '1h30–2h', index: 5, seconds: 7200 },

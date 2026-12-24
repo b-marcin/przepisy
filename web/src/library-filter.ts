@@ -5,7 +5,7 @@ import { categoryNames } from './categories'
 import { difficultyLevel, recipeSearch, reviewCount, type DifficultyLevel } from './food'
 
 export const sorters = {
-  recent: { label: 'Ostatnio dodane', compare: (a, b) => b.source.capturedAt.localeCompare(a.source.capturedAt) },
+  recent: { label: 'Ostatnio dodane', compare: (a, b) => Date.parse(b.source.capturedAt) - Date.parse(a.source.capturedAt) },
   title: { label: 'Alfabetycznie', compare: (a, b) => a.title.localeCompare(b.title, 'pl') },
   cooked: { label: 'Najczęściej gotowane', compare: (a, b, user) => user(b).cookedOn.length - user(a).cookedOn.length },
   fastest: { label: 'Najkrótszy czas', compare: (a, b) => (a.times.totalMin ?? Infinity) - (b.times.totalMin ?? Infinity) },

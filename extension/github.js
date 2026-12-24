@@ -65,10 +65,12 @@ export function createGitHub({ token, repo }, {
   }
 
   async function readFile(path) {
-    const response = await request(contents(path))
-    if (response.status === 404) return null
-    if (!response.ok) throw new GitHubError(response.status)
-    return response.json()
+    try {
+      return await git(contents(path))
+    } catch (error) {
+      if (error.status === 404) return null
+      throw error
+    }
   }
 
   async function hasFile(path) {
@@ -91,12 +93,7 @@ export function createGitHub({ token, repo }, {
 
   async function writeJson(path, data, message, sha) {
     const content = toBase64(new TextEncoder().encode(JSON.stringify(data, null, 2) + "\n"))
-    const response = await request(contents(path), {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message, content, ...(sha ? { sha } : {}) })
-    })
-    if (!response.ok) throw new GitHubError(response.status)
+    await git(contents(path), "PUT", { message, content, ...(sha ? { sha } : {}) })
   }
 
   async function saveRecipe({ recipe, imageUrl }, setStep, overwrite = false) {
@@ -120,7 +117,7 @@ export function createGitHub({ token, repo }, {
       const response = await request(path, {
         method, ...(data && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) })
       })
-      if (response.ok) return response.json()
+      if (response.ok) return method === "PUT" ? undefined : response.json()
       const retryAfter = response.headers.get("retry-after")
       const remaining = response.headers.get("x-ratelimit-remaining")
       const reset = response.headers.get("x-ratelimit-reset")
@@ -158,7 +155,7 @@ export function createGitHub({ token, repo }, {
     const images = new Map()
     for (const { path, type } of entries) {
       if (type !== "blob") continue
-      const recipe = path.match(/^recipes\/(r\d+)\.json$/i)
+      const recipe = path.match(/^recipes\/(r\d+)\.json$/)
       if (recipe) ids.add(recipe[1])
       const image = path.match(/^images\/(r\d+)\.[^/]+$/i)
       if (image) {
@@ -198,8 +195,9 @@ export function createGitHub({ token, repo }, {
           }
           tree.push(blob(path, { sha: uploaded.get(path) }))
           image = imageMetadata(path, photo.mime)
-          for (const previous of images) {
-            if (previous !== path) tree.push(blob(previous, { sha: null }))
+          for (const extension of imageExtensions.values()) {
+            const previous = "images/" + recipe.id + "." + extension
+            if (previous !== path && images.includes(previous)) tree.push(blob(previous, { sha: null }))
           }
         } else if (library.ids.has(recipe.id) && images.length) {
           // Read the same revision as base_tree, including after a ref conflict.

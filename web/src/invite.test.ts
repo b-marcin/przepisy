@@ -27,6 +27,7 @@ describe('invite links', () => {
   it.each([
     { v: 2 }, { v: '1' }, { repo: 'https://github.com/Ala/przepisy-data' }, { repo: 'Ala/' },
     { repo: 'Ala/p rzepisy' }, { repo: 'Ala/przepisy-data\n' }, { token: '' }, { token: 'abc\tdef' },
+    { repo: 'Ala/..' }, { repo: 'Ala/.' }, { repo: '../przepisy' }, { repo: './przepisy' },
     { token: 42 }, { profile: 'Olek/../ala' }, { profile: 'olek\n' }, { profile: null },
   ])('rejects invalid fields %j', (changes) => {
     const data = new TextEncoder().encode(JSON.stringify({ ...invite, ...changes }))

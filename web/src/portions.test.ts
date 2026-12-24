@@ -34,6 +34,8 @@ describe('przeliczanie składników', () => {
     ['½ kg selera', 3, '1,5 kg selera'],
     ['1 l wody', 0.25, '0,25 l wody'],
     ['1,125 l wody', 2, '2,25 l wody'],
+    ['1,15 kg ziemniaków', 0.5, '0,58 kg ziemniaków'],
+    ['50 g cukru', 0.29, '15 g cukru'],
   ])('metric: %s × %d', (text, factor, result) => expect(scaled(text, factor)).toBe(result))
 
   it.each([
@@ -50,6 +52,7 @@ describe('przeliczanie składników', () => {
     ['1 łyżeczka soli', 0.01, '⅛ łyżeczki soli'],
     ['1 łyżeczkę soli', 2, '2 łyżeczki soli'],
     ['25 łyżeczek kakao', 0.5, '13 łyżeczek kakao'],
+    ['50 jajek', 0.29, '15 jajek'],
     ['1 łyżka cukru', 22, '22 łyżki cukru'],
     ['1 łyżka cukru', 12, '12 łyżek cukru'],
     ['1 szczypta soli', 2, '2 szczypty soli'],
@@ -70,6 +73,9 @@ describe('przeliczanie składników', () => {
 
   it.each([
     ['1 tsp salt', 2, '2 tsp salt'],
+    ['1 cup flour', 2, '2 cups flour'],
+    ['2 tablespoons of oil', 0.5, '1 tablespoon of oil'],
+    ['½ teaspoon salt', 3, '1 ½ teaspoons salt'],
     ['2 garlic cloves', 0.5, '1 garlic clove'],
     ['2 garlic cloves', 0.25, '½ garlic clove'],
     ['1 garlic clove', 1.5, '1 ½ garlic cloves'],
@@ -96,6 +102,12 @@ describe('przeliczanie składników', () => {
     expect(result.ingredientGroups[0].items.map(({ note }) => note)).toEqual([
       ...notes.slice(0, 6).map(note => 'w przepisie: ' + note), ...notes.slice(6),
     ])
+  })
+
+  it('marks quantities written out in notes without changing them', () => {
+    const notes = ['plus 1 cup for dusting', 'about 3 ounces', 'plus 10 grams', 'ok. 2 litry']
+    const result = scaleRecipe(recipe(notes.map(note => ['1 jar', note])), 8)
+    expect(result.ingredientGroups[0].items.map(({ note }) => note)).toEqual(notes.map(note => 'w przepisie: ' + note))
   })
 
   it('returns the same recipe when nothing changes and never edits the original', () => {

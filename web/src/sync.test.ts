@@ -5,7 +5,7 @@ import type { ListId, ProfilesFile, RecipeId, RecipeList, UserData } from '../..
 import { listsFor, profilesFor, recipePhoto, userFor, visibleProfiles } from './library-state'
 import { LibraryStore } from './library-store'
 import { listPath, profileFile, requireProfiles, userPath } from './profiles'
-import { GitHubSource, HttpError, RateLimitError, type LibrarySource } from './source'
+import { GitHubSource, HttpError, RateLimitError, readTextsViaBlobs, type LibrarySource } from './source'
 
 import fixture from '../../fixtures/data/recipes/r900001.json?raw'
 
@@ -73,6 +73,37 @@ it('drops deleted recipes even when a malformed file remains in the snapshot', a
   expect(store.getState().catalogue?.invalid).toEqual(new Set([bad]))
 })
 
+it('isolates malformed UTF-8 rather than saving replacement characters over a note', async () => {
+  const repo = repository(), store = repo.open()
+  const read = repo.source.readTexts
+  repo.source.readTexts = keys => readTextsViaBlobs(async sha => {
+    const bytes = new TextEncoder().encode((await read([sha])).get(sha)!)
+    if (sha === repo.files[notePath]) bytes[bytes.indexOf('O'.charCodeAt(0))] = 0xff
+    return bytes
+  }, keys)
+  expect(await store.sync()).toBe(true)
+  expect(listsFor(store.getState())).toEqual([list])
+  expect(store.getState().catalogue?.invalid.has(notePath)).toBe(true)
+  expect(await store.edit(recipe, { favorite: true })).toBe(false)
+  expect(repo.source.write).not.toHaveBeenCalled()
+})
+
+it('reports malformed shared files on both fresh and cached reads without flagging absent files', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  expect(store.getState().catalogue?.invalid.size).toBe(0)
+  repo.save('categories.json', { schema: 1, recipes: { bad: [] } })
+  repo.save(profileFile, { schema: 1, profiles: [] })
+  const fresh = repo.open()
+  await fresh.sync()
+  repo.online = false
+  const cached = repo.open()
+  await cached.sync()
+  for (const device of [fresh, cached]) {
+    expect(device.getState().catalogue?.invalid).toEqual(new Set(['categories.json', profileFile]))
+  }
+})
+
 it('keeps the library offline after retrying a failed download of the first snapshot', async () => {
   const repo = repository(), store = repo.open()
   vi.spyOn(repo.source, 'readTexts').mockRejectedValueOnce(new Error('Blob unavailable'))
@@ -103,6 +134,44 @@ it('shows remote fields alongside unsent local edits even after an offline resta
     expect(userFor(device.getState(), recipe)).toMatchObject({ note: 'New note', favorite: true })
     expect(listsFor(device.getState())[0]).toMatchObject({ title: 'New title', recipeIds: ['r2', recipe] })
   }
+})
+
+it('does not resurrect a failed cooking event through a simultaneous first favourite', async () => {
+  const repo = repository(), store = repo.open()
+  delete repo.files[notePath]
+  await store.sync()
+  repo.online = false
+  const fault = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+    throw new DOMException('Storage full', 'QuotaExceededError')
+  })
+  try {
+    const cooking = store.recordCooking(recipe, '2026-02-01')
+    const favorite = store.edit(recipe, { favorite: true })
+    expect(await cooking).toBe(false)
+    expect(await favorite).toBe(true)
+  } finally {
+    fault.mockRestore()
+  }
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(userFor(reopened.getState(), recipe)).toMatchObject({ favorite: true, cookedOn: [] })
+  repo.online = true
+  await reopened.recordCooking(recipe, '2026-02-01')
+  expect(await reopened.sync()).toBe(true)
+  expect(repo.read(notePath).cookedOn).toEqual(['2026-02-01'])
+})
+
+it('restores recipes to the offline cache when a second tab syncs after a cache clear', async () => {
+  const repo = repository(), first = repo.open(), second = repo.open()
+  repo.save('recipes/r900001.json', JSON.parse(fixture))
+  await first.sync()
+  await second.sync()
+  await first.reset(true)
+  expect(await second.sync()).toBe(true)
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(reopened.getState().catalogue?.recipes).toEqual([JSON.parse(fixture)])
 })
 
 it('acknowledges an identical list after losing the create response without writing twice', async () => {
@@ -321,6 +390,37 @@ it('creates an offline list with its later edits, and deleting an unpublished li
   expect(await store.sync()).toBe(true)
   expect(repo.read(listPath(admin.id, first.id!)).recipeIds).toEqual([recipe])
   expect(repo.source.delete).not.toHaveBeenCalled()
+})
+
+it('holds a rename if the member disappeared while offline and still uploads other edits', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  expect(store.renameProfile(member.id, 'Janek')).toEqual({})
+  await store.edit(recipe, { note: 'Independent' })
+  const sha = repo.save(profileFile, { schema: 1, profiles: [admin] })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(repo.files[profileFile]).toBe(sha)
+  expect(store.getState().outbox.has(profileFile)).toBe(true)
+  expect(store.getState().profileConflict).toBeTruthy()
+  expect(repo.read(notePath).note).toBe('Independent')
+})
+
+it('does not give a new profile files that appeared under its ID before reconnecting', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  expect(store.addProfile('Ada')).toEqual({})
+  const added = profilesFor(store.getState())!.find(person => person.name === 'Ada')!
+  const path = userPath(added.id, recipe)
+  repo.save(path, user)
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  expect(repo.read(profileFile)).toEqual(people)
+  expect(store.getState().profileConflict).toBeTruthy()
+  expect(store.getState().catalogue?.snapshot[path]).toBeUndefined()
+  expect(store.getState().outbox.has(profileFile)).toBe(true)
 })
 
 it('respects pending name and archive changes when choosing a profile to preview offline', async () => {

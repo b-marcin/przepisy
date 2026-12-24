@@ -21,6 +21,13 @@ const user = ({ id }: Recipe): UserData => ({
 const find = (view: Partial<LibraryView>, categories: typeof lookup | null = lookup) =>
   filterRecipes(recipes, { ...emptyFilters, sort: 'title', ...view }, categories, user).map(({ id }) => id)
 
+it('sorts recent captures by time even when their ISO timestamps use different offsets', () => {
+  const captures = ['2026-03-10T12:00:00+02:00', '2026-03-10T11:00:00Z'].map((capturedAt, i) =>
+    recipe('r' + i, { source: { ...recipes[0].source, capturedAt } }))
+  const sorted = filterRecipes(captures, { ...emptyFilters, sort: 'recent' }, null, user)
+  expect(sorted.map(({ id }) => id)).toEqual(['r1', 'r0'])
+})
+
 it('offers only choices that have recipes, with counts per recipe', () => {
   const facets = libraryFacets(recipes, lookup)
   expect(facets.categories.map(({ value, count }) => [value, count])).toEqual([[soup, 2], [bread, 1]])

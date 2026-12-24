@@ -50,6 +50,7 @@ add('płaska', 'płaskie', 'płaskich', 'płaskiej', { adjective: true, accusati
 for (const [one, more] of [
   ['portion', 'portions'], ['piece', 'pieces'], ['slice', 'slices'], ['glass', 'glasses'], ['jar', 'jars'],
   ['pinch', 'pinches'], ['clove', 'cloves'], ['sprig', 'sprigs'], ['egg', 'eggs'],
+  ['cup', 'cups'], ['tablespoon', 'tablespoons'], ['teaspoon', 'teaspoons'],
 ]) add(one, more, more, more, { belowOne: one })
 for (const word of ['garlic', 'medium', 'large', 'small']) add(word, word, word, word, { adjective: true })
 
@@ -87,8 +88,14 @@ const fractions: [number, string][] = [
 
 interface Quantity { value: number; text: string }
 
+// Decimal scaling can put a half just below the rounding boundary (50 × 0.29).
+const roundQuantity = (value: number) => Math.round(value + Number.EPSILON * value)
+
 function kitchenQuantity(exact: number): Quantity {
-  if (exact >= 10) return { value: Math.round(exact), text: String(Math.round(exact)) }
+  if (exact >= 10) {
+    const value = roundQuantity(exact)
+    return { value, text: String(value) }
+  }
   const amount = Math.max(1 / 8, exact)
   const whole = Math.floor(amount)
   const [part, glyph] = fractions.reduce((best, next) =>
@@ -99,7 +106,7 @@ function kitchenQuantity(exact: number): Quantity {
 
 function metricQuantity(exact: number, unit: string, decimal: string): Quantity {
   const precision = unit === 'kg' || unit === 'l' ? 100 : exact < 5 ? 10 : 1
-  const value = Math.max(1, Math.round(exact * precision)) / precision
+  const value = Math.max(1, roundQuantity(exact * precision)) / precision
   return { value, text: String(value).replace('.', decimal) }
 }
 
@@ -125,7 +132,8 @@ function scaleText(text: string, factor: number, decimal: string) {
 
 const ownAmount = new RegExp('(?<![\\p{L}\\d])' + quantityPattern + '\\s*' +
   '(?:(?:czubat|płask)\\p{L}+\\s+|(?:heaped|level|rounded)\\s+)?' +
-  '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|tl|el|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'iu')
+  '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|(?:kilo)?gram(?:s|y|ów|a)?|(?:milli)?lit(?:er|re)s?|(?:mili)?litr(?:y|ów|a)?|' +
+  'cups?|ounces?|pounds?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|tl|el|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'iu')
 
 function scaleIngredient(ingredient: Ingredient, factor: number, decimal: string): Ingredient {
   const { text, note } = ingredient

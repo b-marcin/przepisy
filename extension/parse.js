@@ -11,6 +11,7 @@ var Cookidoo = (() => {
   const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
   const number = "\\d+(?:[.,]\\d+)?"
   const quantity = "(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|" + number + ")"
+  const servingsPattern = new RegExp("^(" + quantity + ")\\s+(.+)$", "u")
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
   const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
   const timeUnit = alternatives(Object.keys(units))
@@ -71,7 +72,8 @@ var Cookidoo = (() => {
     const seconds = Math.max(...bounds.map(bound =>
       Array.from(bound.matchAll(durationPattern)).reduce((total, [, start, end, unit]) =>
         total + Math.max(durationAmount(start), durationAmount(end ?? start)) * units[unit.toLowerCase()], 0)))
-    return Number.isFinite(seconds) && seconds > 0 ? seconds : null
+    const milliseconds = Math.round(seconds * 1000)
+    return Number.isFinite(milliseconds) && milliseconds > 0 ? milliseconds / 1000 : null
   }
 
   function parseSetting(value) {
@@ -171,7 +173,8 @@ var Cookidoo = (() => {
     const ratingValue = text(doc, "recipe-card .core-rating__counter")
     const ratingCount = text(doc, "recipe-card .core-rating__label")?.match(/^\(?(\d+(?:[.,\s]\d+)*(?:\s*[KM])?)(?=[\s)]|$)/iu)?.[1]
     const servings = (parameter("icon--servings") ?? text(doc, "#serving-size-section .recipe-content__subtitle"))
-      ?.match(/^(\d+(?:[.,]\d+)?)\s+(.+)$/u)
+      ?.match(servingsPattern)
+    const amount = servings && durationAmount(servings[1])
     const nutrition = doc.querySelector("#nutrition-section")
     const image = doc.querySelector('meta[property="og:image"]')?.getAttribute("content")?.trim() ||
       doc.querySelector(".recipe-card__image")?.getAttribute("src")?.trim()
@@ -189,7 +192,7 @@ var Cookidoo = (() => {
         rating: ratingValue && Number.isFinite(decimal(ratingValue)) && ratingCount
           ? { value: decimal(ratingValue), count: ratingCount } : null,
         times: { prepMin: minutes(parameter("icon--time-preparation")), totalMin: minutes(parameter("icon--time")) },
-        servings: servings ? { amount: decimal(servings[1]), unit: servings[2] } : null,
+        servings: Number.isFinite(amount) ? { amount, unit: servings[2] } : null,
         difficulty: text(doc, "#difficulty-section rdp-difficulty p"),
         devices: deviceNames('[type="ThermomixVersion"]'),
         appliances: deviceNames(':not([type="ThermomixVersion"])'),

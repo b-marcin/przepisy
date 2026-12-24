@@ -29,6 +29,17 @@ test("keeps grouped and abbreviated review counts with their numeric suffix", ()
   }
 })
 
+test("the entire fractional yield is used as the base for scaling", () => {
+  const doc = fixtureDocument()
+  const label = doc.querySelector("#serving-size-section .recipe-content__subtitle")
+  for (const [display, amount] of [["1 ½ l", 1.5], ["1¼ l", 1.25], ["1 1/2 l", 1.5], ["½ l", 0.5], ["1,5 l", 1.5]]) {
+    label.textContent = display
+    assert.deepEqual(parseCookidoo(doc, url).recipe.servings, { amount, unit: "l" }, display)
+  }
+  label.textContent = "1/0 l"
+  assert.equal(parseCookidoo(doc, url).recipe.servings, null)
+})
+
 test("the classic script returns a capture on repeated injection in the same world", () => {
   const code = readFileSync(new URL("../parse.js", import.meta.url), "utf8")
   const context = vm.createContext({ document: fixtureDocument(), location: { href: url }, URL })

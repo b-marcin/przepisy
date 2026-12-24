@@ -43,6 +43,8 @@ export async function readCatalogue(snapshot: Snapshot, { deviceId, previous, re
   const profiles = parseProfiles(core.get(profileSha))?.profiles ?? null
   const categories = previous && previous.snapshot[categoriesFile] === categorySha
     ? previous.categories : parseCategories(core.get(categorySha))
+  if (profileSha && !profiles) invalid.add(profileFile)
+  if (categorySha && !categories) invalid.add(categoriesFile)
   const recipes = unchanged ? previous.recipes : recipeFiles.flatMap(([path, sha]) => {
     const recipe = parseRecipe(core.get(sha), path)
     if (!recipe) invalid.add(path)

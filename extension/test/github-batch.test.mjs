@@ -153,6 +153,19 @@ test("one recursive tree request indexes existing recipes and matching images", 
   assert.deepEqual(calls.map(call => call.path), ["/git/trees/HEAD?recursive=1"])
 })
 
+test("noncanonical recipe paths cannot hide valid captures or add invalid category keys", async () => {
+  const { github } = fixture({ revisions: [["recipes/R42.json", "recipes/r43.JSON", "Recipes/r44.json", "recipes/r45.json"]] })
+  const { ids } = await github.listLibrary("base0")
+  assert.deepEqual([...ids], ["r45"])
+})
+
+test("updating a photo only deletes the recipe's previous image files", async () => {
+  const { github, at } = fixture({ revisions: [["recipes/r42.json", "images/r42.jpg", "images/r42.txt", "images/r42.backup.jpg"]] })
+  await github.flushBatch([capture], { overwrite: true })
+  const [{ tree }] = at("/git/trees")
+  assert.deepEqual(tree.filter(file => file.sha === null).map(file => file.path), ["images/r42.jpg"])
+})
+
 test("a truncated fallback tree cannot turn an unknown recipe into a new one", async () => {
   const { github, calls } = fixture({ limits: [
     Response.json({ default_branch: "release/main" }),

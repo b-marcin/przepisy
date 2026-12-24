@@ -117,6 +117,13 @@ export function replayProfiles(file: ProfilesFile, changes: readonly ProfileChan
       throw new ProfileConflict('Taka osoba już istnieje: ' + change.name)
     }
   }
+  for (const change of changes) {
+    const target = result.profiles.find(person => person.id === change.id)
+    if (!target) throw new ProfileConflict('Profil już nie istnieje: ' + change.id)
+    if (change.kind === 'archive' && target.role !== 'member') {
+      throw new ProfileConflict('Nie można zmienić widoczności administratora: ' + target.name)
+    }
+  }
   assertRetains(file, result)
   return result
 }
