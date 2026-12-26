@@ -15,23 +15,37 @@ function fixtures(): Plugin {
     apply: 'serve',
     configResolved(config) { testing = config.mode === 'test' },
     configureServer(server) {
+      async function loadFiles() {
+        const paths = await readdir(root, { recursive: true, withFileTypes: true })
+        const sources = paths.filter(entry => entry.isFile()).map(entry => {
+          const file = join(entry.parentPath, entry.name)
+          return { file, path: relative(fileURLToPath(root), file).split(sep).join('/') }
+        }).filter(({ path }) => !testing || (!path.startsWith('images/') && path !== 'recipes/r111569.json'))
+        if (!sources.some(entry => entry.path === 'recipes/r111569.json')) {
+          sources.push(
+            { file: fileURLToPath(new URL('../synthetic/demo.json', root)), path: 'recipes/r111569.json' },
+            { file: fileURLToPath(new URL('./e2e/ingredient.png', import.meta.url)), path: 'images/r111569.png' },
+          )
+        }
+        return Promise.all(sources.map(async ({ file, path }) => {
+          const bytes = await readFile(file)
+          return { path, bytes, sha: createHash('sha1').update(bytes).digest('hex') }
+        }))
+      }
+
+      // Playwright writes stay in each browser's DevSource. Its on-disk seed is
+      // fixed for the test server's lifetime. Normal development still sees edits.
+      let seed: ReturnType<typeof loadFiles> | undefined
+      function testFiles() {
+        return seed ??= loadFiles().catch(error => {
+          seed = undefined
+          throw error
+        })
+      }
+
       server.middlewares.use('/przepisy/__fixtures', async (req, res, next) => {
         try {
-          const paths = await readdir(root, { recursive: true, withFileTypes: true })
-          const sources = paths.filter(entry => entry.isFile()).map(entry => {
-            const file = join(entry.parentPath, entry.name)
-            return { file, path: relative(fileURLToPath(root), file).split(sep).join('/') }
-          }).filter(({ path }) => !testing || (!path.startsWith('images/') && path !== 'recipes/r111569.json'))
-          if (!sources.some(entry => entry.path === 'recipes/r111569.json')) {
-            sources.push(
-              { file: fileURLToPath(new URL('../synthetic/demo.json', root)), path: 'recipes/r111569.json' },
-              { file: fileURLToPath(new URL('./e2e/ingredient.png', import.meta.url)), path: 'images/r111569.png' },
-            )
-          }
-          const files = await Promise.all(sources.map(async ({ file, path }) => {
-            const bytes = await readFile(file)
-            return { path, bytes, sha: createHash('sha1').update(bytes).digest('hex') }
-          }))
+          const files = await (testing ? testFiles() : loadFiles())
           res.setHeader('Cache-Control', 'no-store')
           if (req.url === '/snapshot') {
             res.setHeader('Content-Type', 'application/json')
