@@ -23,10 +23,12 @@ function quantity(amount, forms) {
 
 function formatTime(minutes) {
   if (minutes === null) return null
-  const rounded = Math.round(minutes)
-  const hours = Math.floor(rounded / 60)
-  const remainder = rounded % 60
-  return [hours ? hours + " godz." : "", remainder || !hours ? remainder + " min" : ""].filter(Boolean).join(" ")
+  const ms = Math.round(minutes * 60_000)
+  const hours = Math.floor(ms / 3_600_000)
+  const remainder = Math.floor(ms / 60_000) % 60
+  const seconds = ms % 60_000 / 1000
+  return [hours ? hours + " godz." : "", remainder || !ms ? remainder + " min" : "",
+    seconds ? polishNumber.format(seconds) + " s" : ""].filter(Boolean).join(" ")
 }
 
 function preview({ recipe, imageUrl }, exists) {

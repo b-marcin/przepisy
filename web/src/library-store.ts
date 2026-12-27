@@ -115,7 +115,14 @@ export class LibraryStore {
     const saved = await get<StoredLibrary>(this.namespace, database)
     await this.pending.load(saved?.outbox)
     this.publishPending()
-    if (!saved || (this.state.catalogue && saved.revision === this.cacheRevision)) return
+    if (!saved) return
+    if (this.state.catalogue && saved.revision === this.cacheRevision) {
+      // Another tab can resolve a conflict without replacing the snapshot.
+      if (this.state.listConflicts.size || this.state.outbox.size) {
+        this.publish({ listConflicts: this.plan(this.state.catalogue).conflicts })
+      }
+      return
+    }
     this.cacheRevision = saved.revision
     this.tree = saved.treeSnapshot
     if (!saved.snapshot) {
@@ -420,10 +427,16 @@ export class LibraryStore {
       this.publishPending({ catalogue })
       if (write.kind === 'profiles') {
         // The new roles and archived profiles decide which files this device may read.
-        const loaded = await live(this.load(this.tree.files, true))
-        catalogue = loaded.catalogue
-        this.publish({ ...loaded, profileConflict: undefined })
-        await live(this.persist())
+        try {
+          const loaded = await live(this.load(this.tree.files, true))
+          catalogue = loaded.catalogue
+          this.publish({ ...loaded, profileConflict: undefined })
+          await live(this.persist())
+        } catch (error) {
+          // The cached snapshot still covers the old set of profiles. Retry the full refresh.
+          this.lastTreePoll = -Infinity
+          throw error
+        }
       }
     }
 

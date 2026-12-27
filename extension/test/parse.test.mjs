@@ -40,6 +40,28 @@ test("the entire fractional yield is used as the base for scaling", () => {
   assert.equal(parseCookidoo(doc, url).recipe.servings, null)
 })
 
+test("the yield distinguishes grouped thousands from decimal and mixed fractions", () => {
+  const doc = fixtureDocument()
+  const label = doc.querySelector("#serving-size-section .recipe-content__subtitle")
+  for (const [lang, text, amount] of [
+    ["pl", "1\u202f000 g", 1000], ["en-US", "1,200 g", 1200], ["de_DE", "1.200 g", 1200],
+    ["pl", "1,125 l", 1.125], ["en", "1.125 l", 1.125], ["en", "1 1/2 l", 1.5]
+  ]) {
+    doc.documentElement.lang = lang
+    label.textContent = text
+    assert.deepEqual(parseCookidoo(doc, url).recipe.servings, { amount, unit: text.at(-1) }, text)
+  }
+})
+
+test("a malformed page language falls back to the recipe locale when reading the yield", () => {
+  const doc = fixtureDocument()
+  doc.documentElement.lang = "not a locale"
+  doc.querySelector("#serving-size-section .recipe-content__subtitle").textContent = "1,125 l"
+  const { recipe } = parseCookidoo(doc, url)
+  assert.equal(recipe.lang, "pl")
+  assert.deepEqual(recipe.servings, { amount: 1.125, unit: "l" })
+})
+
 test("the classic script returns a capture on repeated injection in the same world", () => {
   const code = readFileSync(new URL("../parse.js", import.meta.url), "utf8")
   const context = vm.createContext({ document: fixtureDocument(), location: { href: url }, URL })

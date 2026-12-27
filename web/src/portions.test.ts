@@ -51,6 +51,8 @@ describe('przeliczanie składników', () => {
     ['1 - 1 ¼ łyżeczki soli', 0.1, '⅛ łyżeczki soli'],
     ['1 łyżeczka soli', 0.01, '⅛ łyżeczki soli'],
     ['1 łyżeczkę soli', 2, '2 łyżeczki soli'],
+    ['1 łyżeczka – 2 łyżeczki soli', 2, '2 łyżeczki – 4 łyżeczki soli'],
+    ['1 łyżka – 2 łyżki cukru', 0.05, '⅛ łyżki cukru'],
     ['25 łyżeczek kakao', 0.5, '13 łyżeczek kakao'],
     ['50 jajek', 0.29, '15 jajek'],
     ['1 łyżka cukru', 22, '22 łyżki cukru'],
@@ -74,6 +76,9 @@ describe('przeliczanie składników', () => {
   it.each([
     ['1 tsp salt', 2, '2 tsp salt'],
     ['1 cup flour', 2, '2 cups flour'],
+    ['1 cup - 2 cups flour', 0.5, '½ cup - 1 cup flour'],
+    ['1–2 tbsp oil', 2, '2–4 tbsp oil'],
+    ['1 tsp–2 tsp salt', 2, '2 tsp–4 tsp salt'],
     ['2 tablespoons of oil', 0.5, '1 tablespoon of oil'],
     ['½ teaspoon salt', 3, '1 ½ teaspoons salt'],
     ['2 garlic cloves', 0.5, '1 garlic clove'],
@@ -89,6 +94,8 @@ describe('przeliczanie składników', () => {
     ['100 g śmietany, 18% tłuszczu', '200 g śmietany, 18% tłuszczu'],
     ['300 g cukru żelującego 1:1', '600 g cukru żelującego 1:1'],
     ['2 x 400 g pomidorów', '4 x 400 g pomidorów'],
+    ['2×400 g pomidorów', '4×400 g pomidorów'],
+    ['2 jajka – 1 do posmarowania', '4 jajka – 1 do posmarowania'],
     ['skórka otarta z 1 cytryny', 'skórka otarta z 1 cytryny'],
     ['18% śmietana', '18% śmietana'],
     ['1:1 cukier żelujący', '1:1 cukier żelujący'],
@@ -105,7 +112,8 @@ describe('przeliczanie składników', () => {
   })
 
   it('marks quantities written out in notes without changing them', () => {
-    const notes = ['plus 1 cup for dusting', 'about 3 ounces', 'plus 10 grams', 'ok. 2 litry']
+    const notes = ['plus 1 cup for dusting', 'about 3 ounces', 'plus 10 grams', 'ok. 2 litry',
+      'ok. ½ szklanki', 'dodatkowo 2 szklanki', 'plus 250 mg', 'about 30 milliliters']
     const result = scaleRecipe(recipe(notes.map(note => ['1 jar', note])), 8)
     expect(result.ingredientGroups[0].items.map(({ note }) => note)).toEqual(notes.map(note => 'w przepisie: ' + note))
   })

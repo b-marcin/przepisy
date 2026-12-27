@@ -14,6 +14,14 @@ it('przycina nazwę listy i sprawdza limit 1–40 znaków', () => {
   expect(listTitle('ż'.repeat(41), [])).toHaveProperty('error')
 })
 
+it('keeps the built-in favourites title unique on create and rename', () => {
+  expect(listTitle(' ULUBIONE ', [])).toEqual({ error: 'Taka nazwa już istnieje' })
+  const id = 'lunch'
+  if (!isListId(id)) throw new Error('Invalid fixture id')
+  expect(listTitle('Ulubione', [], id)).toEqual({ error: 'Taka nazwa już istnieje' })
+  expect(listTitle('Ulubione ciasta', [])).toEqual({ title: 'Ulubione ciasta' })
+})
+
 it('sprawdza unikalność bez uwzględniania wielkości liter i pozwala zmienić pisownię własnej nazwy', () => {
   const id = 'aaaaaaaaaa'
   if (!isListId(id)) throw new Error('Invalid fixture id')

@@ -1,4 +1,5 @@
-export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimited<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>,
+  errorPriority: (error: unknown) => number = () => 0): Promise<R[]> {
   const results = new Array<R>(items.length)
   let cursor = 0
   async function worker() {
@@ -13,7 +14,7 @@ export async function mapLimited<T, R>(items: readonly T[], limit: number, run: 
     }
   }
   const workers = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, worker))
-  const failed = workers.find((worker) => worker.status === 'rejected')
-  if (failed) throw failed.reason
+  const failures = workers.filter(worker => worker.status === 'rejected')
+  if (failures.length) throw failures.sort((a, b) => errorPriority(b.reason) - errorPriority(a.reason))[0].reason
   return results
 }

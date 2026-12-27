@@ -11,7 +11,7 @@ var Cookidoo = (() => {
   const modeWords = { ciasto: "dough", teig: "dough", dough: "dough", turbo: "turbo" }
   const number = "\\d+(?:[.,]\\d+)?"
   const quantity = "(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|" + number + ")"
-  const servingsPattern = new RegExp("^(" + quantity + ")\\s+(.+)$", "u")
+  const servingsPattern = new RegExp("^([1-9]\\d{0,2}(?: \\d{3})+|" + quantity + ")\\s+(.+)$", "u")
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
   const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
   const timeUnit = alternatives(Object.keys(units))
@@ -66,6 +66,22 @@ var Cookidoo = (() => {
     return Number(whole) + Number(numerator) / Number(denominator)
   }
 
+  function recipeLanguage(doc, fallback) {
+    for (const locale of [doc.documentElement.lang, fallback]) {
+      if (!locale) continue
+      try { return Intl.getCanonicalLocales(locale.trim().replaceAll("_", "-"))[0] } catch {}
+    }
+    return "und"
+  }
+
+  function servingAmount(value, lang) {
+    const grouped = /^[1-9]\d{0,2}([., ])\d{3}(?:\1\d{3})*$/.exec(value)
+    if (grouped && grouped[1] !== (0.5).toLocaleString(lang).charAt(1)) {
+      return Number(value.replaceAll(grouped[1], ""))
+    }
+    return durationAmount(value)
+  }
+
   function durationSeconds(value) {
     const expanded = value.replace(compactHours, "$1h $2min").replace(compactUnits, "$1 ")
     const bounds = expanded.split(/(?<=[\p{L}.])\s*[-–—]\s*/u)
@@ -90,7 +106,7 @@ var Cookidoo = (() => {
     const reverse = /(?:^|\/)\s*(?:reverse|Linkslauf|obroty wsteczne)\s*(?=\/|$)/iu.test(raw)
     const modeWord = raw.match(modePattern)?.[0].toLowerCase()
     const setting = {
-      raw, durationSec: durationSeconds(raw), temperature, speed, reverse,
+      raw, durationSec: durationSeconds(raw.replace(speedPattern, "")), temperature, speed, reverse,
       mode: modeWords[modeWord] ?? null, glyphs
     }
     for (const code of glyphs) Object.assign(setting, glyphRegistry[code])
@@ -174,7 +190,8 @@ var Cookidoo = (() => {
     const ratingCount = text(doc, "recipe-card .core-rating__label")?.match(/^\(?(\d+(?:[.,\s]\d+)*(?:\s*[KM])?)(?=[\s)]|$)/iu)?.[1]
     const servings = (parameter("icon--servings") ?? text(doc, "#serving-size-section .recipe-content__subtitle"))
       ?.match(servingsPattern)
-    const amount = servings && durationAmount(servings[1])
+    const lang = recipeLanguage(doc, location.lang)
+    const amount = servings && servingAmount(servings[1], lang)
     const nutrition = doc.querySelector("#nutrition-section")
     const image = doc.querySelector('meta[property="og:image"]')?.getAttribute("content")?.trim() ||
       doc.querySelector(".recipe-card__image")?.getAttribute("src")?.trim()
@@ -186,7 +203,7 @@ var Cookidoo = (() => {
         schema: 1,
         id: location.id,
         source: { site: "cookidoo", url: location.canonical, capturedAt: new Date().toISOString() },
-        lang: doc.documentElement.lang || location.lang,
+        lang,
         title,
         image: null,
         rating: ratingValue && Number.isFinite(decimal(ratingValue)) && ratingCount

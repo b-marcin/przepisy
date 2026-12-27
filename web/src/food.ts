@@ -67,7 +67,8 @@ export function recipeCount(count: number) {
   return count + ' ' + (plural === 'one' ? 'przepis' : plural === 'few' ? 'przepisy' : 'przepisów')
 }
 
-export function minutesLabel(minutes: number) {
+export function minutesLabel(minutes: number): string {
+  if (Number.isFinite(minutes) && !Number.isInteger(minutes)) return durationLabel(minutes * 60)
   const hours = Math.floor(minutes / 60)
   const remaining = minutes % 60
   return hours ? hours + ' godz.' + (remaining ? ' ' + remaining + ' min' : '') : remaining + ' min'
@@ -107,7 +108,9 @@ function boundSeconds(bound: string) {
 }
 
 export function detectDurations(text: string) {
-  return Array.from(text.matchAll(durationPattern), (match) => ({
+  // The slash after a speed separates settings. Keep the offsets into the original step.
+  const timed = text.replace(/\b(?:obr\.|speed|stufe)\s*[\d½][\d½.,\s–—-]*(?=\/)/giu, speed => ' '.repeat(speed.length))
+  return Array.from(timed.matchAll(durationPattern), (match) => ({
     text: match[0].replace(/\.$/, ''),
     index: match.index,
     seconds: Math.max(boundSeconds(match[1]), match[2] ? boundSeconds(match[2]) : 0),

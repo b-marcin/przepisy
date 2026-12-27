@@ -124,10 +124,10 @@ export function createGitHub({ token, repo }, {
       if (response.status === 429 || (response.status === 403 &&
           (retryAfter !== null || remaining === "0" || /rate[ _]limit/i.test(await response.text())))) {
         const retryDate = Date.parse(retryAfter ?? "")
+        const resetDelay = reset && Number.isFinite(Number(reset)) ? Number(reset) * 1000 - now() : 0
         const delay = retryAfter !== null && Number.isFinite(Number(retryAfter)) ? Number(retryAfter) * 1000 :
-          retryDate > now() ? retryDate - now() :
-          reset && Number.isFinite(Number(reset)) ? Number(reset) * 1000 - now() : 60_000
-        const wait = Math.max(1000, delay)
+          retryDate > now() ? retryDate - now() : resetDelay > 0 ? resetDelay : 60_000
+        const wait = Math.max(1000, delay, remaining === "0" ? resetDelay : 0)
         onWait(now() + wait)
         try { await sleep(wait) } finally { onWait(null) }
         continue

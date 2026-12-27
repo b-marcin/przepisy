@@ -116,6 +116,31 @@ it('keeps the library offline after retrying a failed download of the first snap
   expect(listsFor(reopened.getState())).toEqual([list])
 })
 
+it('caches a restored member’s lists after a failed first download and an immediate retry', async () => {
+  const repo = repository(), store = repo.open()
+  repo.save(profileFile, { ...people, profiles: [admin, { ...member, archived: true }] })
+  const sha = repo.save(listPath(member.id, listId), list)
+  await store.sync()
+  const read = repo.source.readTexts
+  let interrupted = false
+  repo.source.readTexts = async keys => {
+    if (!interrupted && keys.includes(sha)) {
+      interrupted = true
+      throw new Error('Interrupted')
+    }
+    return read(keys)
+  }
+  expect(store.setProfileArchived(member.id, false)).toEqual({})
+  expect(await store.sync()).toBe(false)
+  expect(interrupted).toBe(true)
+  expect(await store.sync()).toBe(true)
+  expect(listsFor(store.getState(), member.id)).toEqual([list])
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(listsFor(reopened.getState(), member.id)).toEqual([list])
+})
+
 it('shows remote fields alongside unsent local edits even after an offline restart', async () => {
   const repo = repository(), store = repo.open()
   await store.sync()
@@ -358,6 +383,26 @@ it('keeps a changed list visible after reopening a deletion conflict offline', a
   await reopened.discardListConflict(lunch)
   expect(reopened.getState().outbox.size).toBe(0)
   expect(repo.source.delete).not.toHaveBeenCalled()
+})
+
+it('drops an offline conflict when another tab discards its pending deletion', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  await store.deleteList(admin.id, listId)
+  repo.save(lunch, { ...list, title: 'Updated elsewhere' })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  repo.online = false
+  const second = repo.open()
+  await second.sync()
+  expect(second.getState().listConflicts.has(lunch)).toBe(true)
+  await store.discardListConflict(lunch)
+  await store.sync()
+  await second.sync()
+  expect(second.getState().outbox.size).toBe(0)
+  expect(second.getState().listConflicts.size).toBe(0)
+  expect(listsFor(second.getState())[0].title).toBe('Updated elsewhere')
 })
 
 it('does not restore a remotely deleted list, and sends independent notes', async () => {

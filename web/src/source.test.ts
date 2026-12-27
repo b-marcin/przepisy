@@ -200,6 +200,28 @@ it('treats a bare HTTP 429 as throttling without spending the REST budget', asyn
   expect(fetch).toHaveBeenCalledTimes(1)
 })
 
+it('honours the longest limit even when another parallel blob read fails first', async () => {
+  const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(response({ data: { repository: {} } }))
+    .mockResolvedValueOnce(response({}, 404))
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '10' } }))
+    .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '120' } }))
+  vi.stubGlobal('fetch', fetch)
+  const earliest = Date.now() + 120_000
+  const error = await source.readTexts(['missing', 'short', 'long']).catch(error => error)
+  expect(error).toBeInstanceOf(RateLimitError)
+  expect(error.until).toBeGreaterThanOrEqual(earliest)
+})
+
+it('respects both a retry delay and a later reset for an exhausted budget', async () => {
+  const reset = Math.floor(Date.now() / 1000) + 3600
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, {
+    status: 403, headers: { 'Retry-After': '5', 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': String(reset) },
+  })))
+  await expect(source.snapshot()).rejects.toMatchObject({ until: reset * 1000 })
+})
+
 it('reads missing and truncated GraphQL results via REST and still tries GraphQL on the next read', async () => {
   const source = new GitHubSource({ token: 'token', repo: 'owner/recipes' })
   const fetch = vi.fn()

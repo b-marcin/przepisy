@@ -141,6 +141,17 @@ test("bulk reads wait until an absolute Retry-After time", async () => {
   assert.deepEqual(notices, [180_000, null])
 })
 
+test("bulk reads wait for a depleted budget even when Retry-After is shorter", async () => {
+  const { github, calls } = fixture({ limits: [
+    new Response(null, { status: 403, headers: {
+      "retry-after": "5", "x-ratelimit-remaining": "0", "x-ratelimit-reset": "120"
+    } }),
+    Response.json({ tree: [] })
+  ] })
+  await github.listLibrary()
+  assert.deepEqual(calls.map(call => call.time), [0, 120_000])
+})
+
 test("one recursive tree request indexes existing recipes and matching images", async () => {
   const { github, calls } = fixture({ limits: [Response.json({ tree: [
     { path: "recipes/r42.json", type: "blob" }, { path: "images/r42.avif", type: "blob" },

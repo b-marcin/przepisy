@@ -70,9 +70,9 @@ function inflect(text: string, form: Form): string {
   return match[1] + word[form] + (word.adjective ? inflect(rest, form) : rest)
 }
 
-const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:((?:\\s*(kg|g|ml|l))?\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'iu')
+const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:(\\s*(\\p{L}+))?(\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'iu')
 /** What may follow a quantity. Percentages, ratios and split numbers such as "1 000" are not amounts to scale. */
-const afterQuantity = /^(?!\s*[%:]|\s+\d)(?:\s|\p{L}|$)/u
+const afterQuantity = /^(?!\s*[%:]|\s+\d)(?:\s|\p{L}|×(?=\s*\d)|$)/u
 const metricUnit = /^\s*(g|ml|kg|l)(?![\p{L}\p{M}])/iu
 
 function parse(text: string, decimal: string) {
@@ -113,26 +113,34 @@ function metricQuantity(exact: number, unit: string, decimal: string): Quantity 
 function scaleText(text: string, factor: number, decimal: string) {
   const match = leadingQuantity.exec(text)
   if (!match) return text
-  const rest = text.slice(match[0].length)
-  const [, start, separator, startUnit, end] = match
-  const originals = [start, end].filter(Boolean).map(part => parse(part, decimal))
+  const [, start, repeated = '', startUnit, separator, end] = match
+  const tail = text.slice(match[0].length)
+  const firstMetric = metricUnit.exec(repeated)?.[1].toLowerCase()
+  const lastUnit = /^\s*(\p{L}+)/u.exec(tail)?.[1]
+  // A dash can introduce a note ("2 jajka – 1 do posmarowania"). Only pair matching household units.
+  const range = end && (!startUnit || firstMetric || startUnit === lastUnit ||
+    lastUnit && words.has(startUnit) && words.get(startUnit) === words.get(lastUnit))
+  const rest = range ? tail : text.slice(start.length)
+  const originals = (range ? [start, end] : [start]).map(part => parse(part, decimal))
   if (!afterQuantity.test(rest) || !originals.every(value => value > 0 && Number.isFinite(value))) return text
   const unit = metricUnit.exec(rest)?.[1]?.toLowerCase()
-  const firstUnit = startUnit?.toLowerCase() ?? unit
-  if (startUnit && !unit) return text
+  const firstUnit = firstMetric ?? unit
+  if (firstMetric && !unit) return text
   const scaled = originals.map((value, index) => {
     const metric = index === 0 ? firstUnit : unit
     return metric ? metricQuantity(value * factor, metric, decimal) : kitchenQuantity(value * factor)
   })
   if (scaled.every(({ value }, index) => value === originals[index])) return text
   const [low, high] = scaled
-  const quantity = high && (firstUnit !== unit || low.value !== high.value) ? low.text + separator + high.text : low.text
+  const quantity = high && (firstUnit !== unit || low.value !== high.value)
+    ? low.text + inflect(repeated, formFor(low.value)) + separator + high.text : low.text
   return quantity + (unit ? rest : inflect(rest, formFor(Math.max(...scaled.map(({ value }) => value)))))
 }
 
 const ownAmount = new RegExp('(?<![\\p{L}\\d])' + quantityPattern + '\\s*' +
   '(?:(?:czubat|płask)\\p{L}+\\s+|(?:heaped|level|rounded)\\s+)?' +
-  '(?:k?g|da?g|dkg|[mcd]?l|oz|lbs?|(?:kilo)?gram(?:s|y|ów|a)?|(?:milli)?lit(?:er|re)s?|(?:mili)?litr(?:y|ów|a)?|' +
+  '(?:[km]?g|da?g|dkg|[mcd]?l|oz|lbs?|(?:kilo|milli|mili)?gram(?:s|y|ów|a)?|(?:milli)?lit(?:er|re)s?|(?:mili)?litr(?:y|ów|a)?|' +
+  'szklan(?:k[aięą]|ek)|' +
   'cups?|ounces?|pounds?|łyż\\p{L}+|tsp|tbsp|teaspoons?|tablespoons?|tl|el|Teelöffel|Esslöffel)(?![\\p{L}\\p{M}])', 'iu')
 
 function scaleIngredient(ingredient: Ingredient, factor: number, decimal: string): Ingredient {

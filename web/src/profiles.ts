@@ -181,7 +181,7 @@ export function listTitle(input: string, lists: readonly RecipeList[], except?: 
   const title = input.trim()
   if (!title) return { error: 'Wpisz nazwę listy.' }
   if (title.length > 40) return { error: 'Nazwa może mieć najwyżej 40 znaków.' }
-  if (listWithTitle(title, lists, except)) {
+  if (title.toLocaleLowerCase('pl') === favoriteListId || listWithTitle(title, lists, except)) {
     return { error: 'Taka nazwa już istnieje' }
   }
   return { title }

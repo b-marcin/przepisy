@@ -24,6 +24,9 @@ export class RateLimitError extends Error {
   }
 }
 
+// Parallel reads can fail for different reasons. Respect the latest retry deadline.
+const retryDeadline = (error: unknown) => error instanceof RateLimitError ? error.until : 0
+
 function numericHeader(headers: Headers, name: string) {
   const value = headers.get(name)
   if (!value || !/^\d+$/.test(value)) return undefined
@@ -35,9 +38,8 @@ function retryTime(headers: Headers) {
   const now = Date.now()
   const retry = numericHeader(headers, 'retry-after')
   const reset = (numericHeader(headers, 'x-ratelimit-reset') ?? 0) * 1000
-  if (retry !== undefined) return now + retry * 1000
-  const retryDate = Date.parse(headers.get('retry-after') ?? '')
-  if (retryDate > now) return retryDate
+  const retryDate = retry === undefined ? Date.parse(headers.get('retry-after') ?? '') : now + retry * 1000
+  if (retryDate >= now) return headers.get('x-ratelimit-remaining') === '0' ? Math.max(retryDate, reset) : retryDate
   return reset > now ? reset : now + 60_000
 }
 
@@ -47,7 +49,7 @@ export async function readTextsViaBlobs(readBlob: LibrarySource['readBlob'], sha
     const bytes = await readBlob(sha)
     // Let the catalogue flag invalid UTF-8 just like other unreadable JSON.
     try { return [sha, decoder.decode(bytes)] } catch { return [sha, ''] }
-  }))
+  }, retryDeadline))
 }
 
 export class HttpError extends Error {
@@ -158,7 +160,7 @@ export class GitHubSource implements LibrarySource {
           if (error instanceof RateLimitError) throw error
           this.useREST = true
         }
-      })
+      }, retryDeadline)
     }
     const missing = shas.filter((sha) => !texts.has(sha))
     const fallback = await readTextsViaBlobs((sha) => this.readBlob(sha), missing)

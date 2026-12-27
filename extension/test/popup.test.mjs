@@ -26,6 +26,13 @@ test("recipes without photos keep their title and save action without an empty i
   assert.equal(doc.querySelector("[data-action=save]").textContent, "Zapisz w przepisach")
 })
 
+test("the recipe preview keeps seconds instead of rounding a short recipe down to zero", () => {
+  for (const [seconds, label] of [[15, "15 s"], [3605, "1 godz. 5 s"]]) {
+    const doc = preview({ times: { totalMin: seconds / 60 } })
+    assert.equal(doc.querySelector(".recipe-facts span").textContent, label)
+  }
+})
+
 test("existing recipes keep the update action, readable units and a decorative photo", () => {
   const doc = preview({ imageUrl: "https://example.org/a.jpg?x=2&y=3", exists: true })
   const image = doc.querySelector(".recipe-photo")
