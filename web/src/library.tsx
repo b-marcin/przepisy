@@ -3,14 +3,16 @@ import { Menu } from '@base-ui/react/menu'
 import { Popover } from '@base-ui/react/popover'
 import { Toggle } from '@base-ui/react/toggle'
 import { ToggleGroup } from '@base-ui/react/toggle-group'
-import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Heart, KeyRound, LoaderCircle, Plus, Search, SearchX, X } from 'lucide-react'
+import { ArrowDownWideNarrow, BookOpen, Check, ChevronDown, Heart, KeyRound, LoaderCircle, Plus, Refrigerator, Search, SearchX, X } from 'lucide-react'
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Recipe } from '../../shared/recipe'
 import { recipeCount } from './food'
 import { available, buckets, emptyFilters, filterRecipes, getView, isSort, libraryFacets, sorters, subscribeView, updateView,
-  type FilterOption } from './library-filter'
+  type FilterOption, type LibraryView } from './library-filter'
 import { userFor, viewingProfile, type SyncStatus } from './library-state'
 import type { LibraryStore } from './library-store'
+import { pantryView } from './pantry'
+import { PantryDetails, PantryPanel } from './pantry-panel'
 import { RecipeCard } from './recipe-card'
 import { settingsHref } from './router'
 import { cn, Header, StandIn } from './ui'
@@ -38,7 +40,7 @@ const noRecipes: Recipe[] = []
 export function Library({ store, welcome }: { store: LibraryStore; welcome?: ReactNode }) {
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const view = useSyncExternalStore(subscribeView, getView)
-  const { query, favorite, time, sort } = view
+  const { query, favorite, time, sort, pantry } = view
   const [tagsOpen, setTagsOpen] = useState(false)
   const recipes = state.catalogue?.recipes ?? noRecipes
   const lookup = state.catalogue?.categories ?? null
@@ -51,8 +53,11 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
   const profile = viewingProfile(state)?.id
   const user = useMemo(() => (recipe: Recipe) => userFor(state, recipe.id, profile),
     [profile, state.catalogue?.users, state.outbox])
-  const visible = useMemo(() => filterRecipes(recipes, { ...view, category, difficulty, tags }, lookup, user),
-    [recipes, view, category, difficulty, tags, lookup, user])
+  const filtered = useMemo(() => filterRecipes(recipes, { query, favorite, time, sort, category, difficulty, tags }, lookup, user),
+    [recipes, query, favorite, time, sort, category, difficulty, tags, lookup, user])
+  const pantryResult = useMemo(() => pantryView(filtered, pantry.input, pantry.required),
+    [filtered, pantry.input, pantry.required])
+  const { terms, matches, recipes: visible } = pantryResult
 
   const loading = !state.catalogue && ['idle', 'syncing'].includes(state.status.kind)
   const status = state.status.kind
@@ -62,6 +67,7 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
   const syncName = warning ? label + '. Otwórz ustawienia'
     : status === 'synced' || status === 'offline' || status === 'pending' ? label + '. Synchronizuj' : label
   const clear = () => updateView(emptyFilters)
+  const changePantry = (change: Partial<LibraryView['pantry']>) => updateView({ pantry: { ...getView().pantry, ...change } })
   const toggleTag = (tag: string, pressed: boolean) => updateView({
     tags: pressed ? [...new Set([...getView().tags, tag])] : getView().tags.filter((selected) => selected !== tag),
   })
@@ -123,6 +129,11 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
           </div>
           <div className="filter-row">
             <Toggle pressed={favorite} onPressedChange={(value) => updateView({ favorite: value })} className="chip"><Heart size={15} aria-hidden="true" />Ulubione</Toggle>
+            <button type="button" className="chip" aria-expanded={pantry.open} data-filter-active={terms.length > 0 || undefined}
+              onClick={() => changePantry({ open: !pantry.open })}>
+              <Refrigerator size={16} aria-hidden="true" />
+              <span className="tabular-nums">Mam w domu{terms.length > 0 && ' · ' + terms.length}</span>
+            </button>
             <FilterPopover label="Kategoria" title="Filtr kategorii" className="category-popover"
               options={facets.categories} value={category} onChange={(value) => updateView({ category: value })} />
             <FilterPopover label="Trudność" title="Filtr trudności" className="difficulty-popover"
@@ -145,6 +156,7 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
               </Popover.Root>}
             </div>}
           </div>
+          {pantry.open && <PantryPanel input={pantry.input} required={pantry.required} result={pantryResult} onChange={changePantry} />}
         </div>}
         {loading && <div className="library-grid" role="status" aria-label="Wczytywanie przepisów">
           {Array.from({ length: 5 }, (_, index) => <div className="recipe-card skeleton" key={index} aria-hidden="true"><div className="recipe-photo" /><div className="card-content"><div /><div /></div></div>)}
@@ -153,7 +165,9 @@ export function Library({ store, welcome }: { store: LibraryStore; welcome?: Rea
           ? <StandIn icon={<SearchX size={25} />} title="Brak wyników"><p className="muted">Spróbuj innego hasła lub zmień filtry.</p><button className="button secondary" onClick={clear}>Wyczyść filtry</button></StandIn>
           : <ul className="library-grid" aria-label="Przepisy">{visible.map((recipe) => {
             const data = user(recipe)
-            return <RecipeCard key={recipe.id} recipe={recipe} store={store} favorite={data.favorite} rating={data.rating} />
+            const match = matches.get(recipe)
+            return <RecipeCard key={recipe.id} recipe={recipe} store={store} favorite={data.favorite} rating={data.rating}
+              actions={match && <PantryDetails match={match} recipe={recipe} />} />
           })}</ul>)}
       </>}
     </main>

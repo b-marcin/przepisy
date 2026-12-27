@@ -29,6 +29,8 @@ const difficulties: { value: DifficultyLevel; label: string }[] = [
 
 export type LibraryView = {
   query: string
+  /** `open` lives here so the page keeps its height, and its scroll position, on the way back from a recipe. */
+  pantry: { open: boolean; input: string; required: string[] }
   favorite: boolean
   time: string[]
   difficulty: DifficultyLevel[]
@@ -37,7 +39,9 @@ export type LibraryView = {
   sort: keyof typeof sorters
 }
 
-export const emptyFilters = { query: '', favorite: false, time: [], difficulty: [], category: [], tags: [] }
+export const emptyFilters = {
+  query: '', pantry: { open: false, input: '', required: [] }, favorite: false, time: [], difficulty: [], category: [], tags: [],
+}
 let view: LibraryView = { ...emptyFilters, sort: 'recent' }
 const viewListeners = new Set<() => void>()
 export const getView = () => view
@@ -100,7 +104,7 @@ export function available<T extends string>(selected: readonly T[], options: rea
   return selected.filter(value => options.some(option => option.value === value))
 }
 
-export function filterRecipes(recipes: readonly Recipe[], view: LibraryView, lookup: Catalogue['categories'],
+export function filterRecipes(recipes: readonly Recipe[], view: Omit<LibraryView, 'pantry'>, lookup: Catalogue['categories'],
   user: (recipe: Recipe) => UserData) {
   const { query, favorite, time, difficulty, category, tags, sort } = view
   const matches = recipeSearch(query)

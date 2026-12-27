@@ -4,6 +4,7 @@ import { useState } from 'react'
 const kinds = {
   recipe: { label: 'Kopiuj brakujące', copied: 'Skopiowano listę.', manual: 'Skopiuj listę ręcznie', button: 'button quiet', icon: 15, rows: 5 },
   shopping: { label: 'Kopiuj pozostałe', copied: 'Skopiowano pozostałe produkty.', manual: 'Skopiuj produkty ręcznie', button: 'button primary', icon: 17, rows: 3 },
+  pantry: { label: 'Kopiuj listę', copied: 'Skopiowano listę.', manual: 'Skopiuj listę ręcznie', button: 'button quiet', icon: 15, rows: 5 },
 } as const
 
 export function CopyList({ text, kind }: { text: string; kind: keyof typeof kinds }) {

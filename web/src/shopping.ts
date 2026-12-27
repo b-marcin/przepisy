@@ -54,6 +54,6 @@ export function shoppingRows(recipes: Recipe[]): ShoppingRow[] {
   return rows
 }
 
-export function shoppingText(title: string, rows: ShoppingRow[]) {
+export function shoppingText(title: string, rows: Pick<ShoppingRow, 'text'>[]) {
   return rows.length ? [title, ...rows.map(row => '• ' + row.text)].join('\n') : ''
 }

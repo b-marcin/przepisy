@@ -109,6 +109,35 @@ h3 { font-size: .95rem; line-height: 1.35; font-weight: 650; }
 .search-field input::-webkit-search-cancel-button { display: none; }
 input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
 .filter-row, .filters { display: flex; flex-wrap: wrap; align-items: center; gap: .375rem; }
+.pantry {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; padding: .5rem 1rem 1rem;
+  background: var(--accent-soft); border: 1px solid var(--accent-border); border-radius: 1rem; font-size: .875rem;
+}
+.pantry-heading { display: flex; align-items: center; justify-content: space-between; gap: .5rem; font-weight: 650; }
+.pantry textarea {
+  width: 100%; min-height: 3rem; max-height: 10rem; field-sizing: content; padding: .625rem; resize: vertical;
+  font-size: 1rem; background: var(--surface); border: 1px solid var(--line-strong); border-radius: .625rem;
+}
+.pantry .muted { font-size: .8125rem; }
+@media (width >= 60rem) {
+  .pantry { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: center; gap: .375rem 1.5rem; }
+  .pantry textarea { grid-area: 2 / 1; }
+  .pantry .muted { grid-area: 1 / 2; }
+  .pantry .filters { grid-area: 2 / 2; }
+  .pantry [role="status"] { grid-column: 2; }
+}
+.pantry .chip { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.pantry .chip[aria-pressed=true] { color: var(--on-accent); background: var(--accent); }
+.pantry-match { align-self: start; font-size: .8125rem; line-height: 1.45; overflow-wrap: anywhere; }
+@supports (grid-template-rows: subgrid) {
+  .recipe-with-action:has(.pantry-match) { grid-row: span 2; grid-template-rows: subgrid; row-gap: 0; }
+}
+.pantry-match, .pantry p { font-variant-numeric: tabular-nums; text-wrap: pretty; }
+.pantry-match summary { padding: .625rem .25rem; min-height: 44px; cursor: pointer; color: var(--accent); }
+.pantry-match summary span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); }
+.pantry-match ul { display: grid; gap: .25rem; margin-block: .375rem .75rem; padding-left: 1.125rem; list-style: disc; }
+.pantry-match .button { margin: -.5rem 0 .25rem; padding-inline: .25rem; }
+.pantry-match .copy-result { display: block; margin-bottom: .75rem; }
 .library-grid { @apply grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 min-[90rem]:grid-cols-5; }
 .recipe-card { @apply relative block h-full min-w-0 overflow-hidden rounded-2xl border border-border bg-surface; }
 a.recipe-card:hover { border-color: var(--accent-border); @apply shadow-sm; }
