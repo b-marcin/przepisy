@@ -151,7 +151,7 @@ export default function Cooking({ recipe, index, store }: { recipe: Recipe; inde
   const state = useSyncExternalStore(store.subscribe, store.getState)
   const editable = canEdit(state)
   const settings = step?.step.segments.flatMap((segment) => segment.kind === 'tm' ? [segment.setting] : []) ?? []
-  const checklist = useChecklist(recipe.id)
+  const checklist = useChecklist(recipe.id, recipe.ingredientGroups)
   const portions = usePortions(recipe)
   const clock = useTimers(recipe.id)
   const reduced = useReducedMotion()

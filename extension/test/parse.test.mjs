@@ -102,6 +102,15 @@ test("blank social image metadata still uses the recipe photo", () => {
   assert.equal(parseCookidoo(doc, url).imageUrl, "https://assets.tmecosys.com/photo")
 })
 
+test("an unusable social image does not hide a downloadable recipe photo", () => {
+  const doc = fixtureDocument()
+  doc.querySelector(".recipe-card__image").setAttribute("src", "//assets.tmecosys.com/photo")
+  for (const bad of ["https://[", "https://cookidoo.pl/placeholder.jpg", "http://assets.tmecosys.com/insecure"]) {
+    doc.querySelector('meta[property="og:image"]').setAttribute("content", bad)
+    assert.equal(parseCookidoo(doc, url).imageUrl, "https://assets.tmecosys.com/photo", bad)
+  }
+})
+
 for (const { text, seconds } of JSON.parse(fixture("durations.json"))) {
   test("shared timer case: " + text, () => assert.equal(parseSetting(text).durationSec, seconds))
 }
@@ -115,6 +124,10 @@ const settings = [
   ["spoon", "25 min/Varoma/spoon", 1500, "Varoma", "spoon"],
   ["half speed", "2 min/100°C/speed ½", 120, "100°C", "0.5"],
   ["mixed speed", "10 sek./obr. 1½–2", 10, null, "1.5–2"],
+  ["fraction speed", "10 sec/speed 1/2", 10, null, "0.5"],
+  ["mixed fraction speed", "20 Sek./Stufe 2 1⁄2–3", 20, null, "2.5–3"],
+  ["speed followed by a timer", "speed 1/2 min", 120, null, "1"],
+  ["speed followed by a time range", "speed 1/2–3 min", 180, null, "1"],
   ["spoon as a quantity", "1 łyżka", null, null, null],
   ["DE", "45 Sek./120 °C/Stufe 2", 45, "120°C", "2"],
   ["DE hours and minutes", "1 Std. 2 Min.", 3720, null, null],
@@ -178,6 +191,17 @@ test("headings group lists and inline markup preserves spaces at Thermomix chips
       { kind: "text", text: " dokładnie." }
     ] }]
   }])
+})
+
+test("retains each subheading when several lists share a section", () => {
+  const doc = fixtureDocument()
+  doc.querySelector("#ingredients-section").innerHTML = '<div class="recipe-content__inner-section">' +
+    '<h5>Ciasto</h5><ul><li>1 jajko</li></ul><h5>Polewa</h5><ul><li>cukier</li></ul></div>'
+  doc.querySelector("#preparation-steps-section").innerHTML = '<div class="recipe-content__inner-section">' +
+    '<h5>Ciasto</h5><ol><li>Wymieszaj.</li></ol><h5>Polewa</h5><ol><li>Rozpuść.</li></ol></div>'
+  const { recipe } = parseCookidoo(doc, url)
+  assert.deepEqual(recipe.ingredientGroups.map(group => [group.title, group.items[0].text]), [["Ciasto", "1 jajko"], ["Polewa", "cukier"]])
+  assert.deepEqual(recipe.stepGroups.map(group => [group.title, group.steps.length]), [["Ciasto", 1], ["Polewa", 1]])
 })
 
 test("an amount shown after the ingredient name leads its text", () => {

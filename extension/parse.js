@@ -15,7 +15,9 @@ var Cookidoo = (() => {
   const alternatives = words => words.map(word => word.replace(".", "\\.")).join("|")
   const modePattern = new RegExp("(?<![\\p{L}\\d])(?:" + alternatives(Object.keys(modeWords)) + ")(?![\\p{L}\\d])", "iu")
   const timeUnit = alternatives(Object.keys(units))
-  const rangeEnd = "(?:\\s*[-–—]\\s*(" + quantity + "))?"
+  const rangeSeparator = "(?:\\s*[-–—]\\s*|\\s+(?:do|to|bis)\\s+)"
+  const rangeEnd = "(?:" + rangeSeparator + "(" + quantity + "))?"
+  const betweenDurations = new RegExp("(?<=[\\p{L}.])" + rangeSeparator, "iu")
   // In 1h30–2h the minutes are implicit. In 1h20–30 min the range owns the unit.
   const compactHours = new RegExp("(\\d+)h([0-5]\\d)(?![\\p{L}\\d])(?!" + rangeEnd + "\\s*(?:min|sek|sec|s\\b))", "giu")
   const compactUnits = new RegExp("(" + timeUnit + ")(?=" + quantity + rangeEnd + "\\s*(?:" + timeUnit + ")(?!\\p{L}))", "giu")
@@ -23,7 +25,9 @@ var Cookidoo = (() => {
     "(?<![\\d.,])(" + quantity + ")" + rangeEnd + "\\s*(" +
     timeUnit + ")(?![\\p{L}\\d])", "giu"
   )
-  const speedNumber = "(?:(?:\\d+\\s*)?½|" + number + ")"
+  // The slash in "speed 1/2 min" separates settings, but "speed 1/2" is half speed.
+  const halfSpeed = "(?:\\d+\\s+)?1\\s*[/⁄]\\s*2(?=\\s*(?:[-–—]\\s*" + quantity + "\\s*)?(?:$|/))"
+  const speedNumber = "(?:" + halfSpeed + "|(?:\\d+\\s*)?½|" + number + ")"
   const speedPattern = new RegExp(
     "\\b(?:" + alternatives(speedWords) + ")\\s*(" + speedNumber + ")(?:\\s*[-–—]\\s*(" + speedNumber + "))?", "iu"
   )
@@ -84,7 +88,7 @@ var Cookidoo = (() => {
 
   function durationSeconds(value) {
     const expanded = value.replace(compactHours, "$1h $2min").replace(compactUnits, "$1 ")
-    const bounds = expanded.split(/(?<=[\p{L}.])\s*[-–—]\s*/u)
+    const bounds = expanded.split(betweenDurations)
     const seconds = Math.max(...bounds.map(bound =>
       Array.from(bound.matchAll(durationPattern)).reduce((total, [, start, end, unit]) =>
         total + Math.max(durationAmount(start), durationAmount(end ?? start)) * units[unit.toLowerCase()], 0)))
@@ -101,7 +105,7 @@ var Cookidoo = (() => {
     const temperature = raw.match(/(\d+\s*°\s*[CF])|\bVaroma\b/iu)?.[0].replace(/\s+/g, "") ?? null
     const speedMatch = raw.match(speedPattern)
     const speed = speedMatch?.slice(1).filter(Boolean).map(part =>
-      part.includes("½") ? String(durationAmount(part)) : part.replace(",", ".")
+      /[½/⁄]/u.test(part) ? String(durationAmount(part)) : part.replace(",", ".")
     ).join("–") ?? (spoonPattern.test(raw) ? "spoon" : null)
     const reverse = /(?:^|\/)\s*(?:reverse|Linkslauf|obroty wsteczne)\s*(?=\/|$)/iu.test(raw)
     const modeWord = raw.match(modePattern)?.[0].toLowerCase()
@@ -119,12 +123,13 @@ var Cookidoo = (() => {
     for (const list of all(section, tag)) {
       if (list.parentElement.closest("li")) continue
       const wrapper = list.closest(".recipe-content__inner-section")
-      let heading = wrapper?.querySelector(headingSelector)
+      // Only a preceding heading can name this list (DOCUMENT_POSITION_FOLLOWING).
+      let heading = all(wrapper, headingSelector).findLast(node => node.compareDocumentPosition(list) & 4)
       for (let node = list; !heading && node !== section; node = node.parentElement) {
         const sibling = node.previousElementSibling
         if (sibling?.matches(headingSelector) && !sibling.matches(".recipe-content__title")) heading = sibling
       }
-      const groupKey = wrapper ?? list
+      const groupKey = heading ?? wrapper ?? list
       const items = Array.from(list.children).filter(child => child.localName === "li").map(toItem).filter(Boolean)
       if (!items.length) continue
       if (!groups.has(groupKey)) groups.set(groupKey, { title: clean(heading?.textContent) || null, [key]: [] })
@@ -193,12 +198,14 @@ var Cookidoo = (() => {
     const lang = recipeLanguage(doc, location.lang)
     const amount = servings && servingAmount(servings[1], lang)
     const nutrition = doc.querySelector("#nutrition-section")
-    const image = doc.querySelector('meta[property="og:image"]')?.getAttribute("content")?.trim() ||
-      doc.querySelector(".recipe-card__image")?.getAttribute("src")?.trim()
-    const imageUrl = image ? URL.parse(image, location.canonical)?.href ?? null : null
+    const images = [doc.querySelector('meta[property="og:image"]')?.getAttribute("content"),
+      doc.querySelector(".recipe-card__image")?.getAttribute("src")]
+      .filter(src => src?.trim()).map(src => URL.parse(src, location.canonical))
+    const image = images.find(url => url?.origin === "https://assets.tmecosys.com" && !url.username && !url.password)
+      ?? images.find(Boolean)
     const deviceNames = selector => texts(doc, "recipe-device" + selector + " .recipe-device__name")
     return {
-      imageUrl,
+      imageUrl: image?.href ?? null,
       recipe: {
         schema: 1,
         id: location.id,

@@ -199,6 +199,55 @@ it('restores recipes to the offline cache when a second tab syncs after a cache 
   expect(reopened.getState().catalogue?.recipes).toEqual([JSON.parse(fixture)])
 })
 
+it('rebuilds the shared offline recipe cache when another profile cleared it', async () => {
+  const repo = repository(), store = repo.open(), other = repo.open(member.id, crypto.randomUUID())
+  repo.save('recipes/r900001.json', JSON.parse(fixture))
+  await store.sync()
+  await other.sync()
+  await other.reset(true)
+  expect(await store.sync()).toBe(true)
+  repo.online = false
+  const reopened = repo.open()
+  await reopened.sync()
+  expect(reopened.getState().catalogue?.recipes).toEqual([JSON.parse(fixture)])
+})
+
+it('does not send an existing list edit twice after losing the response', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    throw new TypeError('Response lost')
+  })
+  await store.setListRecipe(admin.id, listId, recipe, true)
+  expect(await store.sync()).toBe(false)
+  const reopened = repo.open()
+  expect(await reopened.sync()).toBe(true)
+  expect(listsFor(reopened.getState())[0].recipeIds).toEqual([recipe])
+  expect(reopened.getState().outbox.size).toBe(0)
+  expect(repo.source.write).toHaveBeenCalledOnce()
+})
+
+it('recognizes a saved note and cooking event after losing the response to a merged edit', async () => {
+  const repo = repository(), store = repo.open()
+  await store.sync()
+  repo.online = false
+  await store.edit(recipe, { note: 'Less sugar' })
+  await store.recordCooking(recipe, '2026-03-01')
+  repo.save(notePath, { ...user, rating: 5 })
+  repo.source.write.mockImplementationOnce(async (path, data) => {
+    repo.save(path, data)
+    throw new TypeError('Response lost')
+  })
+  repo.online = true
+  expect(await store.sync()).toBe(false)
+  const reopened = repo.open()
+  expect(await reopened.sync()).toBe(true)
+  expect(userFor(reopened.getState(), recipe)).toMatchObject({ note: 'Less sugar', rating: 5, cookedOn: ['2026-03-01'] })
+  expect(reopened.getState().outbox.size).toBe(0)
+  expect(repo.source.write).toHaveBeenCalledOnce()
+})
+
 it('acknowledges an identical list after losing the create response without writing twice', async () => {
   const repo = repository(), store = repo.open()
   await store.sync()
@@ -563,6 +612,28 @@ it('refreshing a second tab inside the polling interval preserves the latest cac
   const reopened = repo.open()
   await reopened.sync()
   expect(userFor(reopened.getState(), recipe).note).toBe('Fresh')
+})
+
+it('retries a transient failure reading another tab’s new snapshot while offline', async () => {
+  const repo = repository(), first = repo.open(), second = repo.open()
+  await first.sync()
+  await second.sync()
+  await first.edit(recipe, { note: 'Latest' })
+  await first.sync()
+  repo.online = false
+  const get = IDBObjectStore.prototype.get
+  const fault = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+    if (key === 'blob:' + repo.files[notePath]) throw new DOMException('Read interrupted', 'UnknownError')
+    return get.call(this, key)
+  })
+  try {
+    await second.sync()
+    expect(userFor(second.getState(), recipe).note).toBe('Old')
+  } finally {
+    fault.mockRestore()
+  }
+  await second.sync()
+  expect(userFor(second.getState(), recipe).note).toBe('Latest')
 })
 
 it('keeps an edit available offline if saving the snapshot fails after a remote success', async () => {

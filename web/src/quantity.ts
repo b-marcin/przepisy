@@ -1,5 +1,6 @@
 /** One amount as recipes write it: "1 1/2", "1½" or "2,5". */
 export const quantityPattern = '(?:(?:\\d+\\s*)?[¼½¾⅐-⅞]|(?:\\d+\\s+)?\\d+\\s*[/⁄]\\s*\\d+|\\d+(?:[.,]\\d+)?)'
+export const rangeSeparator = /(?:\s*[-–—]\s*|\s+(?:do|to|bis)\s+)/iu
 
 /** The value of an amount written as a fraction, or null for any other amount. */
 export function fractionValue(text: string): number | null {

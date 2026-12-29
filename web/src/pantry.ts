@@ -29,11 +29,11 @@ function wordKey(word: string) {
 
 function wordKeys(text: string) {
   return (text.normalize('NFC').toLocaleLowerCase('pl').match(/\p{L}+/gu) ?? [])
-    .filter(word => word.length > 1).map(wordKey)
+    .filter(word => word.length > 1 || word === 'g' || word === 'l').map(wordKey)
 }
 
 const units = new Set(wordKeys(
-  'kg dag ml mg szt sztuka łyżka łyżeczka szklanka szczypta puszka puszce pęczek opakowanie ząbek tsp tbsp cup cups ' +
+  'g l kg dag ml mg szt sztuka łyżka łyżeczka szklanka szczypta puszka puszce pęczek opakowanie ząbek tsp tbsp cup cups ' +
   'gram kilogram dekagram litr mililitr grams kilograms liter liters litre litres milliliter milliliters millilitre millilitres ' +
   'tablespoon tablespoons teaspoon teaspoons'))
 

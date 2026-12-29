@@ -116,7 +116,7 @@ export class LibraryStore {
     await this.pending.load(saved?.outbox)
     this.publishPending()
     if (!saved) return
-    if (this.state.catalogue && saved.revision === this.cacheRevision) {
+    if (this.state.catalogue && this.tree && saved.revision === this.cacheRevision) {
       // Another tab can resolve a conflict without replacing the snapshot.
       if (this.state.listConflicts.size || this.state.outbox.size) {
         this.publish({ listConflicts: this.plan(this.state.catalogue).conflicts })
@@ -132,6 +132,7 @@ export class LibraryStore {
     }
     const loaded = await this.load(saved.snapshot, false).catch(() => null)
     if (loaded) this.publish({ ...loaded, listConflicts: this.plan(loaded.catalogue).conflicts })
+    else this.tree = undefined // Keep the old view, but retry reading the new revision next time.
   }
 
   private async persist(catalogue = this.state.catalogue, tree = this.tree) {
@@ -515,20 +516,23 @@ export class LibraryStore {
       }
       case 'user': {
         const own = users.get(profile)
-        const data = applyUserChanges(own?.[write.data.id], write)
-        const sha = await this.upload(source, path, data, snapshot[path])
+        const saved = own?.[write.data.id]
+        const data = applyUserChanges(saved, write)
+        const sha = await this.upload(source, path, data, snapshot[path], saved)
         return { sha, records: { users: new Map(users).set(profile, { ...own, [data.id]: data }) } }
       }
       case 'list': {
         const saved = ownLists.find(({ id }) => id === write.data.id)
         const data = saved ? applyListOperations(saved, write) : write.data
-        const sha = await this.upload(source, path, data, snapshot[path])
+        const sha = await this.upload(source, path, data, snapshot[path], saved)
         return { sha, records: { lists: new Map(lists).set(profile, [...otherLists, data]) } }
       }
     }
   }
 
-  private async upload(source: LibrarySource, path: string, data: UserData | RecipeList, previous?: string) {
+  private async upload(source: LibrarySource, path: string, data: UserData | RecipeList, previous?: string, saved?: UserData | RecipeList) {
+    // A lost response can leave the merged edit, including its timestamp, on GitHub already.
+    if (previous && saved?.updatedAt === data.updatedAt && JSON.stringify(saved) === JSON.stringify(data)) return previous
     const sha = await source.write(path, data, previous)
     await set(blobKey(sha), data, database)
     return sha
@@ -550,8 +554,16 @@ export class LibraryStore {
       this.tree = undefined
       this.limitedUntil = undefined
       if (preserveOutbox) {
-        const blobs = (await keys(database)).filter((key) => typeof key === 'string' && key.startsWith('blob:'))
+        const stored = await keys(database)
+        const blobs = stored.filter((key) => typeof key === 'string' && key.startsWith('blob:'))
         await delMany(blobs, database)
+        // Blobs are shared across profiles. Invalidate their snapshots too, retaining any unmigrated edits.
+        for (const key of stored) {
+          if (typeof key !== 'string' || key === this.namespace || key.startsWith('blob:') || key.startsWith('outbox:')) continue
+          await update<StoredLibrary | undefined>(key, saved => saved?.snapshot ? {
+            revision: crypto.randomUUID(), snapshot: undefined, outbox: saved?.outbox,
+          } : saved, database)
+        }
       } else await clear(database)
       if (!preserveOutbox) this.cacheRevision = undefined
       this.publish({

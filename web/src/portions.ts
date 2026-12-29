@@ -1,5 +1,5 @@
 import type { Ingredient, Recipe } from '../../shared/recipe'
-import { fractionValue, quantityPattern } from './quantity'
+import { fractionValue, quantityPattern, rangeSeparator } from './quantity'
 
 type Servings = NonNullable<Recipe['servings']>
 type Form = 'one' | 'few' | 'many' | 'fraction' | 'belowOne' | 'accusative'
@@ -70,7 +70,7 @@ function inflect(text: string, form: Form): string {
   return match[1] + word[form] + (word.adjective ? inflect(rest, form) : rest)
 }
 
-const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:(\\s*(\\p{L}+))?(\\s*[-–—]\\s*)(' + quantityPattern + '))?', 'iu')
+const leadingQuantity = new RegExp('^(' + quantityPattern + ')(?:(\\s*(\\p{L}+))?(' + rangeSeparator.source + ')(' + quantityPattern + '))?', 'iu')
 /** What may follow a quantity. Percentages, ratios and split numbers such as "1 000" are not amounts to scale. */
 const afterQuantity = /^(?!\s*[%:]|\s+\d)(?:\s|\p{L}|×(?=\s*\d)|$)/u
 const metricUnit = /^\s*(g|ml|kg|l)(?![\p{L}\p{M}])/iu

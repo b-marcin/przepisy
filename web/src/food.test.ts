@@ -93,6 +93,14 @@ describe('gotowanie', () => {
     ])
   })
 
+  it('keeps a worded range in a single timer without changing the next offset', () => {
+    const text = 'Rest 5 to 10 min, then blend 30 s.'
+    expect(detectDurations(text)).toEqual([
+      { text: '5 to 10 min', index: 5, seconds: 600 },
+      { text: '30 s', index: text.indexOf('30 s'), seconds: 30 },
+    ])
+  })
+
   it.each(durations)('shared timer case: $text', ({ text, seconds }) => {
     expect(detectDurations(text).map(timer => timer.seconds)).toEqual(seconds === null ? [] : [seconds])
   })
@@ -117,6 +125,14 @@ describe('gotowanie', () => {
     ['110 g masła, niesolonego', 'Włożyć masło.', true],
     ['380 g mąki pszennej', 'Dodać mąkę.', true],
     ['2 carrots', 'Slice one carrot.', true],
+    ['2 ząbki czosnku', 'Dodać czosnek.', true],
+    ['500 g jabłek', 'Obrać jabłka.', true],
+    ['3 jajka', 'Wbić jaja.', true],
+    ['100 g mąki', 'Wsypać mak.', false],
+    ['100 g maku', 'Wsypać mąkę.', false],
+    ['2 cups flour', 'Pour in 2 cups milk.', false],
+    ['szczypta pieprzu', 'Dodać szczyptę soli.', false],
+    ['5 łyżek oliwy', 'Dodać 5 łyżek mleka.', false],
     ['¼ łyżeczki proszku do pieczenia', 'Dodać jajko. Wyłożyć papierem do pieczenia.', false],
     ['110 g masła, niesolonego', 'Dodać miód.', false],
   ])('dopasowuje %s do „%s”', (text, stepText, expected) => {

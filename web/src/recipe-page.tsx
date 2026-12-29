@@ -74,7 +74,7 @@ export function RecipePage({ recipe, store, back }: { recipe: Recipe; store: Lib
   const user = userFor(state, recipe.id)
   const editable = canEdit(state)
   const profile = viewingProfile(state)
-  const checklist = useChecklist(recipe.id)
+  const checklist = useChecklist(recipe.id, recipe.ingredientGroups)
   const portions = usePortions(recipe)
   const photo = recipePhoto(state, recipe)
   const categoryIds = state.catalogue?.categories?.get(recipe.id)

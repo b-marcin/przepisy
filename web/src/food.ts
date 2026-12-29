@@ -1,5 +1,5 @@
 import type { Ingredient, Recipe, Step } from '../../shared/recipe'
-import { fractionValue, quantityPattern } from './quantity'
+import { fractionValue, quantityPattern, rangeSeparator } from './quantity'
 
 export function normalize(value: string) {
   return value.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu, '').replaceAll('ł', 'l')
@@ -83,14 +83,16 @@ export function durationLabel(seconds: number) {
 }
 
 const unitPattern = 'godz(?:in[ayę]?)?\\.?|hours?|hrs?\\.?|Std\\.?|Stunden?|h|min(?:ut[ayę]?|ute[ns]?|s)?\\.?|sek(?:und(?:[ayę]|en?)?)?\\.?|sec(?:onds?|s)?\\.?|s'
-const rangeEnd = '(?:\\s*[–—-]\\s*' + quantityPattern + ')?'
+const rangeEnd = '(?:' + rangeSeparator.source + quantityPattern + ')?'
 const quantity = quantityPattern + rangeEnd
 // Prefer explicit units in "1h20–30 min", but treat "1h30–2h" as two whole durations.
 const compactHours = '\\d+h[0-5]\\d(?![\\p{L}\\d])(?!' + rangeEnd + '\\s*(?:min|sek|sec|s\\b))'
 const part = quantity + '\\s*(?:' + unitPattern + ')(?!\\p{L})'
 const duration = '(?:' + compactHours + '|' + part + '(?:\\s*' + part + ')*(?!\\d))'
-const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(' + duration + ')(?:\\s*[–—-]\\s*(' + duration + '))?', 'giu')
+const durationPattern = new RegExp('(?<![\\p{L}\\d.,])(' + duration + ')(?:' + rangeSeparator.source + '(' + duration + '))?', 'giu')
 const partPattern = new RegExp('(' + quantity + ')\\s*(' + unitPattern + ')(?!\\p{L})', 'giu')
+const speedNumber = '(?:(?:\\d+\\s+)?1\\s*[/⁄]\\s*2|(?:\\d+\\s*)?½|\\d+(?:[.,]\\d+)?)'
+const speedBeforeTime = new RegExp('\\b(?:obr\\.|speed|stufe)\\s*' + speedNumber + '(?:\\s*[-–—]\\s*' + speedNumber + ')?\\s*(?=/)', 'giu')
 
 function durationAmount(value: string) {
   return fractionValue(value) ?? Number(value.trim().replace(',', '.'))
@@ -102,14 +104,14 @@ function boundSeconds(bound: string) {
   let seconds = 0
   for (const [, amount, unit] of bound.matchAll(partPattern)) {
     const factor = /^(g|h|st)/i.test(unit) ? 3600 : /^min/i.test(unit) ? 60 : 1
-    seconds += Math.max(...amount.split(/[–—-]/).map(durationAmount)) * factor
+    seconds += Math.max(...amount.split(rangeSeparator).map(durationAmount)) * factor
   }
   return Math.round(seconds * 1000) / 1000
 }
 
 export function detectDurations(text: string) {
   // The slash after a speed separates settings. Keep the offsets into the original step.
-  const timed = text.replace(/\b(?:obr\.|speed|stufe)\s*[\d½][\d½.,\s–—-]*(?=\/)/giu, speed => ' '.repeat(speed.length))
+  const timed = text.replace(speedBeforeTime, speed => ' '.repeat(speed.length))
   return Array.from(timed.matchAll(durationPattern), (match) => ({
     text: match[0].replace(/\.$/, ''),
     index: match.index,
@@ -119,13 +121,17 @@ export function detectDurations(text: string) {
 
 const ignored = new Set(['oraz', 'niesolonego', 'mielonego', 'suszonego', 'pieczony', 'pieczenia', 'lyzeczki',
   'lyzeczka', 'lyzki', 'lyzka', 'czubate', 'sliced', 'into', 'with', 'from', 'chopped', 'sztuki'])
+const measures = new Set(['lyzk', 'lyzeczk', 'szczypt', 'szklank', 'sztuk', 'zabk', 'peczk', 'puszk',
+  'cup', 'tbsp', 'tsp', 'tablespoon', 'teaspoon', 'pinch', 'gram', 'milliliter', 'millilitre'])
 
 function stems(text: string) {
   return (normalize(text).match(/[a-z]+/g) ?? [])
     .filter((word) => word.length >= 3 && !ignored.has(word))
-    .map((word) => word.replace(/(?:owego|ego|owej|iego|ami|ach|ow|iem|om|em|ie|y|a|u|o|e|i|s)$/, (suffix) =>
+    // Keep flour separate from poppy seeds, and drop the fleeting e in czosnek, jabłek and jajek.
+    .map(word => /^mak[aei]$/.test(word) ? 'maka' : word.replace(/(?<=...)ek$/, 'k').replace(/(?:owego|ego|owej|iego|ami|ach|ow|iem|om|em|ie|y|a|u|o|e|i|s)$/, (suffix) =>
       word.length - suffix.length >= 3 ? '' : suffix,
-    ).replace(/^masel$/, 'masl').replace(/^cukier$/, 'cukr').replace(/^(jaj|zolt|bial)ek$/, '$1k'))
+    ).replace(/^masel$/, 'masl').replace(/^cukier$/, 'cukr').replace(/^jaj$/, 'jajk'))
+    .filter(stem => !measures.has(stem))
 }
 
 export function matchesIngredient(ingredient: Ingredient, step: Step) {

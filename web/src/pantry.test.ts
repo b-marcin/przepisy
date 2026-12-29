@@ -57,6 +57,7 @@ it.each([
   ['1,5 szklanki mleka', '200 ml mleka'], ['mleko', '1 szklanka mleka'], ['3 ząbki czosnku', 'czosnek'],
   ['1 litr mleka', '200 ml mleka'], ['25 gramów cukru', '50 g cukru'], ['2 kilogramy cebuli', '1 cebula'],
   ['2 tablespoons of oil', '100 ml olive oil'], ['1 teaspoon salt', 'salt'], ['200 grams of flour', 'flour'],
+  ['100 g of flour', 'flour'], ['1 l of milk', 'milk'],
   ['pomidory w puszce', '1 puszka pomidorów'],
   ['egg', '2 eggs'], ['tomato', '3 tomatoes'], ['onion', '2 onions'],
 ])('finds %s in "%s"', (typed, line) => {

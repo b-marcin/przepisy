@@ -110,6 +110,42 @@ it('falls back to the initial when a downloaded photo cannot be decoded', async 
   }
 })
 
+it('keeps checked ingredients through scaling but never checks a replacement in the same position', async () => {
+  const { open } = setup('ingredient-refresh')
+  const store = open()
+  await store.sync()
+  const original = { ...recipe, servings: { amount: 2, unit: 'porcje' }, ingredientGroups: [
+    { title: null, items: ['100 g ryżu', '1 jajko'].map(text => ({ text, note: null, icon: null })) },
+  ] }
+  const updated = structuredClone(original)
+  updated.ingredientGroups[0].items[0].text = '50 g masła'
+  const show = (value: Recipe) => createElement(RecipePage, { recipe: value, store })
+  const page = render(show(original))
+  try {
+    for (const box of page.getAllByRole('checkbox')) fireEvent.click(box)
+    const saved = localStorage.getItem('przepisy:ingredients:' + recipe.id)
+    expect(saved).not.toContain('ryżu')
+    expect(saved).not.toContain('jajko')
+    fireEvent.change(page.getByLabelText('Ile gotujesz?'), { target: { value: '4' } })
+    expect(page.getByRole('checkbox', { name: '200 g ryżu' }).getAttribute('aria-checked')).toBe('true')
+    page.rerender(show(updated))
+    expect(page.getByRole('checkbox', { name: '100 g masła' }).getAttribute('aria-checked')).toBe('false')
+    expect(page.getByRole('checkbox', { name: '2 jajka' }).getAttribute('aria-checked')).toBe('true')
+    page.rerender(null)
+    page.rerender(show(updated))
+    expect(page.getByText('1/2')).toBeTruthy()
+    page.rerender(null)
+    localStorage.setItem('przepisy:ingredients:' + recipe.id, JSON.stringify(['0:0']))
+    page.rerender(show(original))
+    expect(page.getByRole('checkbox', { name: '200 g ryżu' }).getAttribute('aria-checked')).toBe('true')
+    page.rerender(show(updated))
+    expect(page.getByText('0/2')).toBeTruthy()
+  } finally {
+    page.unmount()
+    localStorage.clear()
+  }
+})
+
 it('ignores vanished tags without dropping the remaining tag filter', async () => {
   const { open } = setup('removed-tag', {
     'recipes/r2.json': JSON.stringify({ ...recipe, id: 'r2', title: 'Other', tags: [] }),

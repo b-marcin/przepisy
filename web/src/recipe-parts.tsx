@@ -10,15 +10,33 @@ import { scaleRecipe, servingsLabel, stepAmount } from './portions'
 import { ingredientText } from './shopping'
 import { cn } from './ui'
 
-export function useChecklist(id: Recipe['id']) {
+export function useChecklist(id: Recipe['id'], groups?: Recipe['ingredientGroups']) {
   const key = 'przepisy:ingredients:' + id
-  const [checked, setChecked] = useState<string[]>(() => {
+  function entry(position: string) {
+    const [group, index] = position.split(':').map(Number)
+    const item = groups?.[group]?.items[index]
+    if (!item) return position
+    // Use FNV-1a on the unscaled line so a replacement loses its check without storing recipe text.
+    const line = JSON.stringify([item.text, item.note])
+    let hash = 0x811c9dc5
+    for (let i = 0; i < line.length; i++) hash = Math.imul(hash ^ line.charCodeAt(i), 0x01000193)
+    return position + '|' + (hash >>> 0).toString(36)
+  }
+  const [entries, setEntries] = useState<string[]>(() => {
     const saved = readLocal(key)
-    return Array.isArray(saved) ? saved.filter(item => typeof item === 'string') : []
+    if (!Array.isArray(saved)) return []
+    // Older checklists contain only positions. Bind them to the first version we see.
+    return saved.filter(item => typeof item === 'string').map(value => value.includes('|') ? value : entry(value))
+  })
+  const checked = entries.flatMap(value => {
+    const [position] = value.split('|', 1)
+    return value === entry(position) ? [position] : []
   })
   function write(next: string[]) {
-    writeLocal(key, next)
-    setChecked(next)
+    const updated = next.map(entry)
+    if (updated.length) writeLocal(key, updated)
+    else localStorage.removeItem(key)
+    setEntries(updated)
   }
   return { checked, change: (id: string, value: boolean) =>
     write(value ? [...checked, id] : checked.filter((item) => item !== id)), reset: () => write([]) }
